@@ -47,11 +47,12 @@ export function LogsPanel({
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-3">
-      <div className="flex shrink-0 flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+      {/* One row on desktop (search grows to fill); wraps container / lines+follow / search on narrow widths. */}
+      <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2">
         <Select value={selected} onValueChange={onSelect}>
           <SelectTrigger
             aria-label="Container"
-            className="h-9! w-full min-w-0 sm:w-56 max-md:h-11!"
+            className="h-9! w-full min-w-0 sm:w-52 max-md:h-11!"
           >
             <SelectValue placeholder="Choose a container" />
           </SelectTrigger>
@@ -86,7 +87,7 @@ export function LogsPanel({
           </div>
         </div>
 
-        <InputGroup className="h-9 sm:ml-auto sm:w-56 max-md:h-11">
+        <InputGroup className="h-9 w-full sm:w-auto sm:min-w-40 sm:flex-1 max-md:h-11">
           <InputGroupInput
             value={query}
             onChange={(e) => setQuery(e.target.value)}

@@ -153,4 +153,19 @@ describe("resolveGroupIcon", () => {
       letter: "?",
     });
   });
+
+  it("gives the catch-all Ungrouped bucket a neutral glyph instead of a container logo", () => {
+    expect(
+      resolveGroupIcon({
+        name: "Ungrouped",
+        kind: "ungrouped",
+        icon: null,
+        containers: [{ name: "old-nextcloud", image: "nextcloud:28" }, ...media],
+      }),
+    ).toEqual({ kind: "glyph", glyph: "apps" });
+    // Other kinds still resolve normally.
+    expect(
+      resolveGroupIcon({ name: "Stuff", kind: "auto", icon: null, containers: media }),
+    ).toMatchObject({ kind: "image" });
+  });
 });

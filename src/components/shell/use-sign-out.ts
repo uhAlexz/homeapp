@@ -3,7 +3,7 @@
 import { useCallback } from "react";
 import { useRouter } from "next/navigation";
 
-/** Ends the session and returns to the login screen (used by the sidebar footer and the command menu). */
+/** Ends the session and returns to the login screen (sidebar footer, Home account menu, command menu). */
 export function useSignOut(): () => Promise<void> {
   const router = useRouter();
   return useCallback(async () => {

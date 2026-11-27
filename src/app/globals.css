@@ -3,6 +3,8 @@
 @import "shadcn/tailwind.css";
 
 @custom-variant dark (&:is(.dark *));
+/* Short viewports (e.g. 1280×800 laptops): Home tightens its vertical rhythm so the grid clears the dock. */
+@custom-variant short (@media (max-height: 820px));
 
 /*
  * Design system v2 — black & white, shadcn-native (see AGENTS.md "Design system v2").
@@ -121,7 +123,8 @@
 
   --glass: rgb(255 255 255 / 0.06);
 
-  /* Glass dock geometry (src/components/dock/dock.tsx); pages reserve room for it with these. */
+  /* Glass dock geometry (src/components/dock/dock.tsx); pages reserve room for it with these.
+     Height = tile + 2 × padding + 2 × 1px border: mobile 50 + 20 + 2, desktop 54 + 24 + 2. */
   --dock-height: 72px;
   --dock-offset: 0.75rem;
 
@@ -132,7 +135,7 @@
 @media (min-width: 48rem) {
   :root,
   .dark {
-    --dock-height: 74px;
+    --dock-height: 80px;
   }
 }
 

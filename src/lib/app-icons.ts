@@ -198,13 +198,17 @@ export interface AppIconGroupInput {
   name: string;
   /** projects.icon: "app:<slug>" for an app logo, otherwise a logo preset name (e.g. "box") or null. */
   icon: string | null;
+  /** Group kind; "ungrouped" (the catch-all bucket) never borrows a container's logo. */
+  kind?: string;
   containers: { image: string; name: string }[];
 }
 
 export type ResolvedGroupIcon =
   | { kind: "image"; src: string; slug: AppIconSlug }
   | { kind: "preset"; icon: string }
-  | { kind: "monogram"; letter: string };
+  | { kind: "monogram"; letter: string }
+  /** A neutral UI glyph (e.g. the catch-all "Ungrouped" bucket). */
+  | { kind: "glyph"; glyph: "apps" };
 
 function image(slug: AppIconSlug): ResolvedGroupIcon {
   return { kind: "image", src: appIconUrl(slug), slug };
@@ -217,7 +221,8 @@ export function monogramLetter(name: string): string {
 }
 
 /**
- * Pick the icon for a project/group tile. Precedence:
+ * Pick the icon for a project/group tile. The catch-all "Ungrouped" bucket always gets a
+ * neutral glyph (it holds unrelated containers, so no single logo represents it). Otherwise:
  *   1. explicit project icon "app:<slug>" (known slug)
  *   2. the group name is an app slug/alias ("Home Assistant" → home-assistant)
  *   3. a container named like the group → its image (or its name)
@@ -228,6 +233,7 @@ export function monogramLetter(name: string): string {
  * Real logos win over presets because v1 stored a default "box" preset on every folder.
  */
 export function resolveGroupIcon(group: AppIconGroupInput): ResolvedGroupIcon {
+  if (group.kind === "ungrouped") return { kind: "glyph", glyph: "apps" };
   const icon = group.icon?.trim() || null;
   if (icon?.startsWith(APP_ICON_PREFIX)) {
     const slug = icon.slice(APP_ICON_PREFIX.length);

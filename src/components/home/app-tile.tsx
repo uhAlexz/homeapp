@@ -17,9 +17,9 @@ import type { ProjectGroup } from "@/lib/docker/types";
 import { cn } from "@/lib/utils";
 import { ACTION_LABEL, actionDisabled, statusText, tileTestId, type GroupAction } from "./data";
 
-/** Icon box per breakpoint: 56px phones, 64px md, 88px lg (AppIcon "xl" scaled down). */
-const ICON_BOX = "size-14 md:size-16 lg:size-[88px]";
-const ICON_SCALE = "scale-[0.6364] md:scale-[0.7273] lg:scale-100";
+/** Icon box per breakpoint: 56px phones, 64px md, 88px lg, 76px lg on short viewports (AppIcon "xl" scaled down). */
+const ICON_BOX = "size-14 md:size-16 lg:size-[88px] lg:short:size-[76px]";
+const ICON_SCALE = "scale-[0.6364] md:scale-[0.7273] lg:scale-100 lg:short:scale-[0.8636]";
 
 const TILE =
   "group flex w-full max-w-[7.5rem] flex-col items-center gap-2 rounded-2xl outline-none [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent]";

@@ -23,7 +23,7 @@ export default async function HomePage() {
     <main
       className="mx-auto flex w-full max-w-5xl flex-1 flex-col items-center px-4 sm:px-6"
       style={{
-        paddingTop: "calc(env(safe-area-inset-top) + clamp(4.5rem, 12vh, 7.5rem))",
+        paddingTop: "calc(env(safe-area-inset-top) + clamp(2.5rem, 7vh, 6.5rem))",
         // Dock height + its bottom offset (or the safe area, whichever is larger) + 24px breathing room.
         paddingBottom:
           "calc(var(--dock-height, 72px) + max(var(--dock-offset, 0.75rem), env(safe-area-inset-bottom)) + 1.5rem)",
@@ -39,7 +39,7 @@ export default async function HomePage() {
         />
         {/* The instance title names the page for assistive tech; the greeting is the visual heading. */}
         <h1 className="sr-only">{settings.title}</h1>
-        <HomeGreeting username={user.username} serverHour={currentHour()} className="mt-5" />
+        <HomeGreeting username={user.username} serverHour={currentHour()} className="mt-4 short:mt-3 md:short:text-4xl" />
         {settings.slogan ? (
           <p className="mt-2 text-sm text-white/60 [text-shadow:0_1px_3px_rgb(0_0_0/0.5)]">
             {settings.slogan}

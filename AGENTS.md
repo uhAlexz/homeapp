@@ -83,7 +83,7 @@ Vercel/Dokploy neutral oklch scale, no hue anywhere in chrome:
 - Status (the only colour in the UI): running `#22c55e`, partial/warning `#f59e0b`, degraded/error `#ef4444`, stopped `#525252`.
   Shown as a Dokploy dot (`size-2.5 rounded-full` + `ring-4 ring-card`, pinned to a card corner) or Umbrel icon dimming.
 - Instance "accent" setting (default `#FAFAFA`) only tints the logo tile and PWA icon. Never chrome, never buttons.
-- Radius `0.625rem` base (shadcn default); inset panel `rounded-xl`; app icons `rounded-[22%]` squircles; dock `rounded-3xl`.
+- Radius `0.625rem` base (shadcn default); inset panel `rounded-xl`; app icons `rounded-[22%]` squircles; dock `rounded-[28px]`.
 - Glass (home + dock + login only): `bg-white/[0.06] backdrop-blur-2xl border border-white/10` with an inset top highlight;
   liquid-glass `GlassCard` for widgets/dock, `GlassSlideToConfirm` for destructive confirms.
 
@@ -91,6 +91,8 @@ Vercel/Dokploy neutral oklch scale, no hue anywhere in chrome:
 - Geist Variable (everything) + Geist Mono (logs, ids, ports, paths). Self-hosted @fontsource. `tabular-nums` for metrics.
   Page titles `text-xl font-semibold tracking-tight`; home greeting `text-4xl md:text-5xl font-semibold tracking-tight`.
 - Icons: **reicon-react** via the semantic map in `src/components/icons.tsx` (Outline default, Filled for active nav/dock).
+  Dock tiles: inactive = `bg-white/[0.08]` + inset `ring-white/10` with an Outline glyph; active = solid white tile with a
+  black Filled glyph (no dot). Keyboard hints (⌘K / Ctrl K) are hidden on touch via `pointer-coarse:hidden`.
   Don't import reicon or lucide directly in feature code; lucide stays only inside shadcn `ui/` primitives.
 - App icons: real logos vendored in `public/app-icons/*.svg` (from homarr-labs/dashboard-icons, Apache-2.0), resolved
   from container images by `src/lib/app-icons.ts`; fallback is a monogram squircle. Colourful logos on a black UI is

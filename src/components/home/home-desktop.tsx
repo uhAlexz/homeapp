@@ -34,7 +34,7 @@ const PLAN_POLL_MS = 60_000;
 
 /** Centred grid: 4 columns on phones and tablets, 6 from lg (Umbrel proportions). */
 const GRID =
-  "mx-auto grid w-full max-w-[23rem] grid-cols-4 justify-items-center gap-x-2 gap-y-6 md:max-w-[34rem] md:gap-x-4 md:gap-y-7 lg:max-w-[56rem] lg:grid-cols-6 lg:gap-x-6 lg:gap-y-9";
+  "mx-auto grid w-full max-w-[23rem] grid-cols-4 justify-items-center gap-x-2 gap-y-6 md:max-w-[34rem] md:gap-x-4 md:gap-y-7 lg:max-w-[56rem] lg:grid-cols-6 lg:gap-x-6 lg:gap-y-8 lg:short:gap-y-6";
 
 function StateCard({
   title,
@@ -240,7 +240,7 @@ export function HomeDesktop() {
 
   return (
     <>
-      <section aria-label="Overview" className="mt-10 w-full md:mt-12">
+      <section aria-label="Overview" className="mt-8 w-full md:mt-9 short:mt-6">
         <HomeWidgets
           groups={groups}
           loading={loading}
@@ -249,11 +249,11 @@ export function HomeDesktop() {
         />
       </section>
 
-      <section aria-label="Apps" className="mt-10 w-full md:mt-12">
+      <section aria-label="Apps" className="mt-9 w-full md:mt-10 short:mt-7">
         {grid}
       </section>
 
-      <div className="mt-10 flex justify-center md:mt-12">
+      <div className="mt-8 flex justify-center md:mt-9 short:mt-6">
         <SearchPill />
       </div>
     </>

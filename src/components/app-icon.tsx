@@ -7,7 +7,7 @@ import {
   type AppIconGroupInput,
   type ResolvedGroupIcon,
 } from "@/lib/app-icons";
-import { LogoGlyph, Pause, Warning } from "@/components/icons";
+import { Apps, LogoGlyph, Pause, Warning } from "@/components/icons";
 
 const SIZES = {
   sm: { px: 32, text: "text-sm", glyph: 12, badge: "size-4 -right-0.5 -bottom-0.5", badgeIcon: 10 },
@@ -63,7 +63,7 @@ export function AppIcon({ size = "md", dimmed, warning, className, ...source }: 
         className={cn(
           "relative flex size-full items-center justify-center overflow-hidden rounded-[22%]",
           "shadow-[inset_0_0_0_1px_rgb(255_255_255/0.1)]",
-          icon.kind === "monogram"
+          icon.kind === "monogram" || icon.kind === "glyph"
             ? "bg-linear-to-b from-neutral-800 to-neutral-900"
             : "bg-neutral-900",
           dimmed && "opacity-45 grayscale",
@@ -87,6 +87,9 @@ export function AppIcon({ size = "md", dimmed, warning, className, ...source }: 
           <span className={cn("font-semibold leading-none tracking-tight text-white", s.text)}>
             {icon.letter}
           </span>
+        )}
+        {icon.kind === "glyph" && (
+          <Apps size={Math.round(s.px * 0.46)} className="text-white/75" />
         )}
         {icon.kind === "preset" && (
           <LogoGlyph preset={icon.icon} size={Math.round(s.px * 0.5)} className="text-white" />

@@ -17,6 +17,7 @@ import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
 import { Search } from "@/components/icons";
 import { useCommandMenu } from "@/components/command-menu";
+import { useModKey } from "@/components/shell/use-mod-key";
 import { breadcrumbsFor } from "@/lib/nav";
 
 /** Dokploy-style top bar: sidebar toggle, breadcrumb trail, search. */
@@ -24,6 +25,7 @@ export function AppTopbar() {
   const pathname = usePathname();
   const crumbs = breadcrumbsFor(pathname);
   const commandMenu = useCommandMenu();
+  const shortcut = useModKey();
 
   return (
     <header
@@ -62,11 +64,13 @@ export function AppTopbar() {
         aria-label="Search"
         aria-haspopup="dialog"
         data-testid="topbar-search"
-        className="h-8 gap-2 px-2 text-muted-foreground sm:pr-1.5 sm:pl-2.5 hover:text-foreground"
+        aria-keyshortcuts={shortcut.ariaKeyShortcuts}
+        className="h-8 gap-2 px-2 text-muted-foreground sm:pr-1.5 sm:pl-2.5 sm:pointer-coarse:pr-2.5 hover:text-foreground"
       >
         <Search aria-hidden="true" className="size-4" />
         <span className="hidden sm:inline">Search</span>
-        <Kbd className="hidden sm:inline-flex">⌘K</Kbd>
+        {/* Keyboard hint only for fine pointers (CSS, so it's hydration-safe). */}
+        <Kbd className="hidden sm:inline-flex sm:pointer-coarse:hidden">{shortcut.label}</Kbd>
       </Button>
     </header>
   );

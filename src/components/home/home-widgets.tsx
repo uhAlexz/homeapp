@@ -29,22 +29,21 @@ function Widget({
   label,
   testId,
   busy,
+  className,
   children,
 }: {
   label: string;
   testId: string;
   busy?: boolean;
+  className?: string;
   children: ReactNode;
 }) {
   return (
-    <div
-      data-testid={testId}
-      className="flex w-[74%] max-w-72 shrink-0 snap-center flex-col items-center gap-2 sm:w-[46%] md:w-auto md:max-w-none"
-    >
+    <div data-testid={testId} className={cn("flex min-w-0 flex-col items-center gap-2", className)}>
       <section
         aria-label={label}
         aria-busy={busy || undefined}
-        className="glass relative h-[116px] w-full overflow-hidden rounded-3xl p-4 text-white md:h-[124px]"
+        className="glass relative h-[104px] w-full overflow-hidden rounded-3xl p-3.5 text-white sm:h-[116px] sm:p-4 md:h-[124px] md:short:h-[112px]"
       >
         {children}
       </section>
@@ -79,17 +78,17 @@ function ContainersBody({ groups, unavailable }: { groups: ProjectGroup[]; unava
         {unavailable ? "Docker unavailable" : `${apps} ${apps === 1 ? "app" : "apps"}`}
       </p>
       <p className="mt-auto flex items-baseline gap-1.5">
-        <span className="text-3xl font-semibold leading-none tracking-tight tabular-nums">
+        <span className="text-2xl font-semibold leading-none tracking-tight tabular-nums sm:text-3xl">
           {unavailable ? "—" : running}
         </span>
-        <span className="text-sm text-white/60 tabular-nums">
+        <span className="truncate text-[13px] text-white/60 tabular-nums sm:text-sm">
           {unavailable ? "" : `of ${total} running`}
         </span>
       </p>
       <Progress
         value={pct}
         aria-label="Running containers"
-        className="mt-3 h-1 bg-white/15"
+        className="mt-2.5 h-1 bg-white/15 sm:mt-3"
       />
     </div>
   );
@@ -179,7 +178,7 @@ function StorageBody({ plan }: { plan: PlanState }) {
   return (
     <div className="flex h-full flex-col">
       <div className="flex items-center justify-between gap-2">
-        <p className="text-xs text-white/55">{ready ? "Reclaimable" : "Scan unavailable"}</p>
+        <p className="min-w-0 truncate text-xs text-white/55">{ready ? "Reclaimable" : "Scan unavailable"}</p>
         <Link
           href="/debloat"
           className="-my-2 -mr-2 inline-flex min-h-8 items-center rounded-full px-2 text-xs font-medium text-white/80 transition-colors duration-150 ease-standard hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
@@ -187,7 +186,7 @@ function StorageBody({ plan }: { plan: PlanState }) {
           {ready && total > 0 ? "Clean up" : "Review"}
         </Link>
       </div>
-      <p className="mt-auto text-3xl font-semibold leading-none tracking-tight tabular-nums">
+      <p className="mt-auto text-2xl font-semibold leading-none tracking-tight tabular-nums sm:text-3xl">
         {ready ? formatBytes(total) : "—"}
       </p>
       <div
@@ -198,7 +197,7 @@ function StorageBody({ plan }: { plan: PlanState }) {
             : "Nothing to clean up"
         }
         title={sharesTitle(shares)}
-        className="mt-3 flex h-1 w-full gap-0.5 overflow-hidden rounded-full bg-white/15"
+        className="mt-2.5 flex h-1 w-full gap-0.5 overflow-hidden rounded-full bg-white/15 sm:mt-3"
       >
         {shares.map((s, i) => (
           <span
@@ -241,8 +240,9 @@ function UsageSkeleton() {
 // ---------------------------------------------------------------------------
 
 /**
- * Row of three glass widgets (Containers, Live usage, Storage). On phones it becomes a
- * horizontal scroll-snap row; from md up a centred three-column grid.
+ * Three glass widgets (Containers, Live usage, Storage). Phones (<640px): a 2-column grid with
+ * Containers + Storage side by side and Live usage full width below (no horizontal scroll);
+ * from sm up a single row of three, centred and capped from md.
  */
 export function HomeWidgets({
   groups,
@@ -258,17 +258,16 @@ export function HomeWidgets({
 }) {
   const g = groups ?? [];
   return (
-    <div
-      className={cn(
-        "-mx-4 flex snap-x snap-mandatory scroll-px-4 gap-3 overflow-x-auto px-4 pb-1 sm:-mx-6 sm:scroll-px-6 sm:px-6",
-        "[scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
-        "md:mx-auto md:grid md:max-w-3xl md:grid-cols-3 md:gap-4 md:overflow-visible md:px-0 md:pb-0",
-      )}
-    >
+    <div className="mx-auto grid w-full max-w-[23rem] grid-cols-2 gap-x-3 gap-y-3 sm:max-w-3xl sm:grid-cols-3 md:gap-4">
       <Widget label="Containers" testId="home-widget-containers" busy={loading}>
         {loading ? <WidgetSkeleton /> : <ContainersBody groups={g} unavailable={unavailable} />}
       </Widget>
-      <Widget label="Live usage" testId="home-widget-usage" busy={loading}>
+      <Widget
+        label="Live usage"
+        testId="home-widget-usage"
+        busy={loading}
+        className="order-last col-span-2 sm:order-none sm:col-span-1"
+      >
         {loading ? <UsageSkeleton /> : <UsageBody groups={g} plan={plan} unavailable={unavailable} />}
       </Widget>
       <Widget label="Storage" testId="home-widget-storage" busy={plan.status === "loading"}>

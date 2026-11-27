@@ -1,7 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { Logout, Settings } from "@/components/icons";
 import {
   DropdownMenu,
@@ -12,19 +11,11 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { monogramLetter } from "@/lib/app-icons";
+import { useSignOut } from "@/components/shell/use-sign-out";
 
 /** Small glass avatar button pinned top-right on Home (Umbrel keeps chrome minimal). */
 export function AccountMenu({ username }: { username: string }) {
-  const router = useRouter();
-
-  async function signOut() {
-    try {
-      await fetch("/api/auth/logout", { method: "POST" });
-    } finally {
-      router.push("/login");
-      router.refresh();
-    }
-  }
+  const signOut = useSignOut();
 
   return (
     <div

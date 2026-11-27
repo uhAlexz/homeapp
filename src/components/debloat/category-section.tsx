@@ -120,7 +120,7 @@ export function CategorySection({
             {count === 0 ? (
               <p className="px-4 py-3 text-sm text-muted-foreground">{meta.empty}</p>
             ) : (
-              <Table className="table-fixed">
+              <Table className="w-full table-fixed">
                 <TableHeader>
                   <TableRow className="hover:bg-transparent">
                     <TableHead className="h-8 w-11 pl-4">
@@ -154,7 +154,8 @@ export function CategorySection({
                             aria-label={`${item.label} (${formatBytes(item.bytes)})`}
                           />
                         </TableCell>
-                        <TableCell className="overflow-hidden py-2.5">
+                        {/* max-w-0 + table-fixed: long mono labels (64-char volume hashes) truncate instead of widening the table. */}
+                        <TableCell className="max-w-0 overflow-hidden py-2.5">
                           <span
                             className="block truncate font-mono text-[13px] text-foreground"
                             title={item.label}
@@ -168,7 +169,7 @@ export function CategorySection({
                             {item.detail}
                           </span>
                         </TableCell>
-                        <TableCell className="hidden overflow-hidden py-2.5 sm:table-cell">
+                        <TableCell className="hidden max-w-0 overflow-hidden py-2.5 sm:table-cell">
                           <span className="block truncate text-muted-foreground" title={item.detail}>
                             {item.detail}
                           </span>
