@@ -1,0 +1,42 @@
+import { NextResponse, type NextRequest } from "next/server";
+
+/**
+ * Edge-safe proxy: only checks for the presence of the session cookie on app
+ * routes. Real session validation happens in server layouts/route handlers.
+ * Never intercepts /api, /_next, static files, the service worker, or PWA assets.
+ */
+export function proxy(request: NextRequest) {
+  const { pathname } = request.nextUrl;
+  const hasSession = request.cookies.has("home_session");
+
+  const isAppRoute =
+    pathname === "/" ||
+    pathname.startsWith("/projects") ||
+    pathname.startsWith("/debloat") ||
+    pathname.startsWith("/settings") ||
+    pathname.startsWith("/modules");
+
+  if (isAppRoute && !hasSession) {
+    return NextResponse.redirect(new URL("/login", request.url));
+  }
+
+  // Signed-in users have no business on onboarding/login.
+  const isAuthRoute = pathname === "/login" || pathname === "/onboarding";
+  if (isAuthRoute && hasSession) {
+    return NextResponse.redirect(new URL("/", request.url));
+  }
+
+  return NextResponse.next();
+}
+
+export const config = {
+  matcher: [
+    "/",
+    "/projects/:path*",
+    "/debloat/:path*",
+    "/settings/:path*",
+    "/modules/:path*",
+    "/login",
+    "/onboarding",
+  ],
+};

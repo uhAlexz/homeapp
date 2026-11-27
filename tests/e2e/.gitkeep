@@ -1,0 +1,1 @@
+# E2E specs land in Phase B. This directory exists so playwright.config.ts has a valid testDir.
