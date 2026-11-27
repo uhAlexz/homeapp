@@ -14,6 +14,17 @@ const eslintConfig = defineConfig([
     "next-env.d.ts",
   ]),
   {
+    // Vendored verbatim from bilalgursen/liquid-glass (MIT); don't rewrite to satisfy lint.
+    files: ["src/components/liquid-glass/**"],
+    rules: {
+      "react-hooks/refs": "off",
+      "react-hooks/static-components": "off",
+      "react-hooks/set-state-in-effect": "off",
+      "react-hooks/immutability": "off",
+      "prefer-const": "off",
+    },
+  },
+  {
     // Playwright fixture callbacks take a `use` parameter — not a React hook.
     files: ["tests/e2e/**"],
     rules: {

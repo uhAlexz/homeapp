@@ -68,11 +68,34 @@ describe("settings validation", () => {
     expect(s.loginBackground).toBe("preset:fog");
   });
 
+  it("accepts every v2 wallpaper preset", async () => {
+    for (const id of ["graphite", "eclipse", "fog", "dune", "void"] as const) {
+      const s = await updateInstanceSettings({ loginBackgroundPreset: id }, db);
+      expect(s.loginBackground).toBe(`preset:${id}`);
+    }
+  });
+
+  it("maps legacy v1 login background presets to v2 wallpapers", async () => {
+    const cases = { dusk: "graphite", porch: "dune", fog: "fog", plain: "void" } as const;
+    for (const [legacy, id] of Object.entries(cases)) {
+      const s = await updateInstanceSettings(
+        { loginBackgroundPreset: legacy as keyof typeof cases },
+        db,
+      );
+      expect(s.loginBackground).toBe(`preset:${id}`);
+    }
+  });
+
+  it("defaults the login background to the graphite wallpaper", async () => {
+    const s = await getInstanceSettings(db);
+    expect(s.loginBackground).toBe("preset:graphite");
+  });
+
   it("keeps defaults for untouched fields", async () => {
     await updateInstanceSettings({ title: "New name" }, db);
     const s = await getInstanceSettings(db);
     expect(s.title).toBe("New name");
     expect(s.slogan).toBe("There's nothing like Home.");
-    expect(s.accent).toBe("#F2B544");
+    expect(s.accent).toBe("#FAFAFA");
   });
 });

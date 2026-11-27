@@ -20,13 +20,13 @@ export const instanceSettings = sqliteTable("instance_settings", {
   id: integer("id").primaryKey(),
   title: text("title").notNull().default("Home"),
   slogan: text("slogan").notNull().default("There's nothing like Home."),
-  accent: text("accent").notNull().default("#F2B544"),
+  accent: text("accent").notNull().default("#FAFAFA"),
   logoType: text("logo_type", { enum: ["preset", "upload"] })
     .notNull()
     .default("preset"),
   logoPreset: text("logo_preset").notNull().default("house"),
   logoFile: text("logo_file"),
-  loginBackground: text("login_background").notNull().default("preset:dusk"),
+  loginBackground: text("login_background").notNull().default("preset:graphite"),
   loginMessage: text("login_message").notNull().default(""),
   onboardedAt: integer("onboarded_at", { mode: "timestamp_ms" }),
   updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),

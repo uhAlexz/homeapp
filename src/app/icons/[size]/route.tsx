@@ -3,6 +3,7 @@ import { ImageResponse } from "next/og";
 import { getInstanceSettings } from "@/lib/db/settings";
 import { LOGO_ICON_NODES } from "@/lib/logo-icon-nodes";
 import { accentForeground } from "@/lib/color";
+import { DEFAULT_ACCENT } from "@/lib/constants";
 import { readUpload } from "@/lib/uploads";
 import type { LucideIconNode } from "lucide-react";
 
@@ -60,7 +61,7 @@ export async function GET(
   const maskable = size === "maskable";
 
   const settings = await getInstanceSettings();
-  const accent = settings.accent || "#F2B544";
+  const accent = settings.accent || DEFAULT_ACCENT;
   const glyph = accentForeground(accent);
   const uploadUri = uploadedLogoDataUri(settings.logoType, settings.logoFile);
 

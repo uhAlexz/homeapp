@@ -6,7 +6,7 @@ import {
 } from "@/lib/auth/guards";
 import { setLoginBackgroundUpload, updateInstanceSettings } from "@/lib/db/settings";
 import { deleteUpload, MAX_UPLOAD_BYTES, saveUploadImage, UploadError } from "@/lib/uploads";
-import { LOGIN_BG_PRESETS } from "@/lib/constants";
+import { normalizeWallpaperId } from "@/lib/wallpapers";
 
 export const dynamic = "force-dynamic";
 
@@ -28,12 +28,11 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
     }
     const preset = (body as { preset?: string })?.preset;
-    if (typeof preset !== "string" || !(LOGIN_BG_PRESETS as readonly string[]).includes(preset)) {
+    const id = typeof preset === "string" ? normalizeWallpaperId(preset) : null;
+    if (!id) {
       return NextResponse.json({ error: "Unknown background preset" }, { status: 400 });
     }
-    const settings = await updateInstanceSettings({
-      loginBackgroundPreset: preset as (typeof LOGIN_BG_PRESETS)[number],
-    });
+    const settings = await updateInstanceSettings({ loginBackgroundPreset: id });
     return NextResponse.json({ ok: true, settings });
   }
 

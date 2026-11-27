@@ -3,13 +3,14 @@ import { z } from "zod";
 import { getDb, type Db } from "./client";
 import { instanceSettings, type InstanceSettings } from "./schema";
 import { parseLoginBackground } from "@/lib/login-background";
-import { LOGIN_BG_PRESETS, LOGO_PRESETS } from "@/lib/constants";
+import { LEGACY_WALLPAPER_IDS, LOGO_PRESETS, WALLPAPER_IDS } from "@/lib/constants";
+import { normalizeWallpaperId } from "@/lib/wallpapers";
 
 export const SETTINGS_ID = 1;
 
 const accentSchema = z
   .string()
-  .regex(/^#[0-9a-fA-F]{6}$/, "Accent must be a hex color like #F2B544");
+  .regex(/^#[0-9a-fA-F]{6}$/, "Accent must be a hex color like #FAFAFA");
 
 export const settingsPatchSchema = z.object({
   title: z.string().trim().min(1, "Title is required").max(40, "Title is too long"),
@@ -17,10 +18,14 @@ export const settingsPatchSchema = z.object({
   accent: accentSchema,
   logoPreset: z.enum(LOGO_PRESETS),
   loginMessage: z.string().max(200, "Login message is too long"),
-  loginBackgroundPreset: z.enum(LOGIN_BG_PRESETS),
+  /** Wallpaper preset id; legacy v1 ids (dusk/porch/fog/plain) are accepted and mapped. */
+  loginBackgroundPreset: z
+    .enum([...WALLPAPER_IDS, ...(Object.keys(LEGACY_WALLPAPER_IDS) as (keyof typeof LEGACY_WALLPAPER_IDS)[])])
+    .transform((v) => normalizeWallpaperId(v)!),
 });
 
-export type SettingsPatch = z.infer<typeof settingsPatchSchema>;
+/** Accepted input (legacy wallpaper ids allowed). */
+export type SettingsPatch = z.input<typeof settingsPatchSchema>;
 
 export async function getInstanceSettings(db: Db = getDb()): Promise<InstanceSettings> {
   await db

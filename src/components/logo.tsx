@@ -1,36 +1,7 @@
-import {
-  House,
-  Server,
-  Cpu,
-  HardDrive,
-  Cloud,
-  Router,
-  Box,
-  Flame,
-  Leaf,
-  Moon,
-  Mountain,
-  Sparkles,
-  type LucideIcon,
-} from "lucide-react";
+import type * as React from "react";
+import { LogoGlyph } from "@/components/icons";
 import { cn } from "@/lib/utils";
 import { accentForeground } from "@/lib/color";
-import type { LogoPreset } from "@/lib/constants";
-
-const ICONS: Record<LogoPreset, LucideIcon> = {
-  house: House,
-  server: Server,
-  cpu: Cpu,
-  "hard-drive": HardDrive,
-  cloud: Cloud,
-  router: Router,
-  box: Box,
-  flame: Flame,
-  leaf: Leaf,
-  moon: Moon,
-  mountain: Mountain,
-  sparkles: Sparkles,
-};
 
 const SIZES = {
   sm: { box: "size-7", icon: "size-4", radius: "rounded-lg" },
@@ -39,8 +10,7 @@ const SIZES = {
 } as const;
 
 export function LogoIcon({ preset }: { preset: string }) {
-  const Icon = ICONS[preset as LogoPreset] ?? House;
-  return <Icon className="size-full" strokeWidth={1.8} />;
+  return <LogoGlyph preset={preset} size="100%" className="size-full" />;
 }
 
 interface LogoProps {
@@ -80,7 +50,13 @@ export function Logo({
         s.radius,
         className,
       )}
-      style={{ backgroundColor: accent, color: accentForeground(accent) }}
+      style={
+        {
+          backgroundColor: accent,
+          color: accentForeground(accent),
+          "--brand": accent,
+        } as React.CSSProperties
+      }
       aria-hidden="true"
     >
       <span className={s.icon}>

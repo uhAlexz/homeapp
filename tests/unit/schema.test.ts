@@ -100,7 +100,7 @@ describe("instance settings", () => {
     expect(s.id).toBe(1);
     expect(s.title).toBe("Home");
     expect(s.slogan).toBe("There's nothing like Home.");
-    expect(s.accent).toBe("#F2B544");
+    expect(s.accent).toBe("#FAFAFA");
     const all = await db.select().from(instanceSettings);
     expect(all).toHaveLength(1);
   });

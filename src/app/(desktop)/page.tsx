@@ -9,10 +9,13 @@ export default async function DashboardPage() {
   const settings = await getInstanceSettings();
 
   return (
-    <DashboardContent
-      username={user.username}
-      title={settings.title}
-      slogan={settings.slogan}
-    />
+    // Temporary: v1 dashboard content until the Umbrel home (greeting, widgets, app grid, dock) lands.
+    <main className="mx-auto w-full max-w-[1200px] flex-1 px-4 py-8 md:px-8 md:py-12">
+      <DashboardContent
+        username={user.username}
+        title={settings.title}
+        slogan={settings.slogan}
+      />
+    </main>
   );
 }

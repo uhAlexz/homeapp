@@ -6,6 +6,7 @@ import { writeAudit } from "@/lib/db/audit";
 import { hashPassword } from "./password";
 import { createSession } from "./session";
 import type { InstanceSettings } from "@/lib/db/schema";
+import { DEFAULT_LOGIN_BACKGROUND } from "@/lib/constants";
 
 export interface OnboardingInput {
   username: string;
@@ -63,7 +64,7 @@ export async function completeOnboarding(
         logoType: "preset",
         logoPreset: input.logoPreset,
         logoFile: null,
-        loginBackground: "preset:dusk",
+        loginBackground: DEFAULT_LOGIN_BACKGROUND,
         loginMessage: input.loginMessage,
         onboardedAt: now,
         updatedAt: now,
