@@ -4,10 +4,7 @@ export const dynamic = "force-dynamic";
 
 export const metadata = { title: "Projects" };
 
+/** Renders inside the management shell's inset panel: PageHeader + PageBody only, no outer chrome. */
 export default function ProjectsPage() {
-  return (
-    <div className="space-y-6">
-      <ProjectsView />
-    </div>
-  );
+  return <ProjectsView />;
 }

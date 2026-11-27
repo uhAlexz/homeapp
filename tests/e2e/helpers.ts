@@ -16,7 +16,7 @@ export const DESKTOP_PROJECT = "desktop-chromium";
 export const MOBILE_PROJECT = "mobile-chromium";
 
 export const AUTH_FILE = path.resolve(__dirname, ".auth", "admin.json");
-export const SCREENSHOT_DIR = path.resolve(__dirname, "..", "..", "artifacts", "screenshots", "final");
+export const SCREENSHOT_DIR = path.resolve(__dirname, "..", "..", "artifacts", "screenshots", "v2");
 
 export function isDesktop(testInfo: TestInfo): boolean {
   return testInfo.project.name === DESKTOP_PROJECT;
@@ -146,7 +146,7 @@ export async function expectNoHorizontalOverflow(page: Page, label = page.url())
 }
 
 /**
- * Saves artifacts/screenshots/final/<project>-<name>.png (full page unless a
+ * Saves artifacts/screenshots/v2/<project>-<name>.png (full page unless a
  * locator is given) and attaches it to the report.
  */
 export async function saveScreenshot(
@@ -160,14 +160,40 @@ export async function saveScreenshot(
   if (target) {
     await target.screenshot({ path: file, animations: "disabled" });
   } else {
-    try {
-      await page.screenshot({ path: file, fullPage: true, animations: "disabled", timeout: 30_000 });
-    } catch {
-      await page.screenshot({ path: file, animations: "disabled", timeout: 30_000 });
-    }
+    await fullPageScreenshot(page, file);
   }
   await testInfo.attach(name, { path: file, contentType: "image/png" });
   return file;
+}
+
+/**
+ * Full-page screenshot that keeps fixed chrome (wallpaper, dock) and inner
+ * scroll panels honest: instead of capturing beyond the viewport (fixed layers
+ * would stop at the old viewport and the desktop management panel scrolls
+ * internally), the viewport is temporarily grown to fit all content.
+ */
+export async function fullPageScreenshot(page: Page, file: string): Promise<void> {
+  const original = page.viewportSize();
+  const extra = await page
+    .evaluate(() => {
+      // Overlays (sheets, dialogs, the command menu) are captured as the user sees them.
+      if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return 0;
+      const doc = document.documentElement;
+      let grow = Math.max(0, doc.scrollHeight - window.innerHeight);
+      const panel = document.querySelector<HTMLElement>('[data-testid="app-content"]');
+      if (panel) grow = Math.max(grow, panel.scrollHeight - panel.clientHeight);
+      return grow;
+    })
+    .catch(() => 0);
+  try {
+    if (original && extra > 0) {
+      await page.setViewportSize({ width: original.width, height: Math.min(original.height + extra, 8000) });
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    }
+    await page.screenshot({ path: file, animations: "disabled", timeout: 30_000 });
+  } finally {
+    if (original && extra > 0) await page.setViewportSize(original);
+  }
 }
 
 /**
@@ -186,9 +212,48 @@ export async function exactBytesFromTitle(locator: Locator): Promise<number> {
   return Number(digits);
 }
 
-/** Main navigation for the current viewport (sidebar on desktop, bottom nav on mobile). */
+/**
+ * Main navigation for the current page and viewport: the glass dock on Home
+ * (`/`, every breakpoint) and on mobile management pages, the shadcn sidebar on
+ * desktop management pages.
+ */
 export function mainNav(page: Page): Locator {
-  // Both navs are labelled "Main"; the inactive one is display:none at each
-  // breakpoint, and role queries skip hidden elements.
+  // Both navs are labelled "Main"; the inactive one is display:none (dock at md+
+  // on management pages) or not rendered (the mobile sidebar sheet while closed),
+  // and role queries skip hidden elements.
   return page.getByRole("navigation", { name: "Main" });
+}
+
+/**
+ * Opens the mobile sidebar sheet from the management top bar (SidebarTrigger)
+ * and returns it.
+ */
+export async function openMobileSidebar(page: Page): Promise<Locator> {
+  const trigger = page.getByTestId("topbar").getByRole("button", { name: "Toggle Sidebar" });
+  await waitForHydration(trigger);
+  await trigger.click();
+  const sheet = page.getByRole("dialog", { name: "Sidebar" });
+  await expect(sheet).toBeVisible();
+  return sheet;
+}
+
+/**
+ * Signs out through the UI from the current page: the home account button on
+ * `/`, the sidebar account menu on management pages (via the sidebar sheet on mobile).
+ */
+export async function signOutViaUi(page: Page): Promise<void> {
+  if (new URL(page.url()).pathname === "/") {
+    const account = page.getByTestId("home-account");
+    await waitForHydration(account);
+    await account.click();
+    await page.getByRole("menuitem", { name: "Sign out" }).click();
+    return;
+  }
+  // Below md the sidebar (and its account footer) lives in a sheet.
+  const mobile = (page.viewportSize()?.width ?? 1440) < 768;
+  const scope = mobile ? await openMobileSidebar(page) : page;
+  const account = scope.getByTestId("account-menu");
+  await waitForHydration(account);
+  await account.click();
+  await page.getByTestId("sign-out").click();
 }

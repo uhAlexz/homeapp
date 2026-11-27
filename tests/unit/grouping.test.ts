@@ -102,6 +102,20 @@ describe("groupContainers", () => {
     expect(all.sort()).toEqual(containers.map((x) => x.id).sort());
   });
 
+  it("carries the stored description, null when absent", () => {
+    const groups = groupContainers({
+      containers: [c("a", { composeProject: "x" }), c("b")],
+      stats: {},
+      projects: [{ ...proj("p", "Solo", "folder"), description: "My stuff" }, proj("q", "Bare", "folder")],
+      assignments: [],
+    });
+    const byKey = Object.fromEntries(groups.map((g) => [g.key, g]));
+    expect(byKey["p"].description).toBe("My stuff");
+    expect(byKey["q"].description).toBeNull();
+    expect(byKey["auto:x"].description).toBeNull();
+    expect(byKey["ungrouped"].description).toBeNull();
+  });
+
   it("omits ungrouped when empty and keeps empty registered projects", () => {
     const groups = groupContainers({ containers: [], stats: {}, projects: [proj("p", "Solo", "folder")], assignments: [] });
     expect(groups).toHaveLength(1);

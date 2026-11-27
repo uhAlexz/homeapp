@@ -70,7 +70,7 @@ test.describe("projects", () => {
       ).toHaveCount(1);
     }
     await expectNoHorizontalOverflow(page, "/");
-    await saveScreenshot(page, testInfo, "dashboard-projects");
+    await saveScreenshot(page, testInfo, "home-apps");
   });
 
   test("projects page: cards, filter and search", async ({ page }, testInfo) => {
@@ -103,9 +103,34 @@ test.describe("projects", () => {
     await expect.poll(() => projectCards(page).count()).toBeGreaterThanOrEqual(6);
   });
 
+  test("import compose dialog opens", async ({ page }, testInfo) => {
+    await gotoProjects(page);
+    const add = page.getByTestId("add-project-button");
+    await waitForHydration(add);
+    await add.click();
+    const dialog = page.getByRole("dialog", { name: "Import compose file" });
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByLabel("Compose file path")).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "Import", exact: true })).toBeDisabled();
+    await saveScreenshot(page, testInfo, "projects-import-dialog");
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(dialog).toBeHidden();
+  });
+
   test("Media details: logs and environment edit persists", async ({ page }, testInfo) => {
     await gotoProjects(page);
     let sheet = await openMediaSheet(page);
+
+    // Containers (default tab)
+    await expect(sheet.getByRole("tab", { name: "Containers" })).toHaveAttribute("aria-selected", "true");
+    await expect(sheet.getByText("jellyfin", { exact: true }).first()).toBeVisible();
+    await expectNoHorizontalOverflow(page, "/projects (sheet)");
+    await saveScreenshot(page, testInfo, "project-sheet-containers");
+
+    // Settings
+    await sheet.getByRole("tab", { name: "Settings" }).click();
+    await expect(sheet.getByLabel("Name", { exact: true })).toHaveValue("Media");
+    await saveScreenshot(page, testInfo, "project-sheet-settings");
 
     // Logs
     await sheet.getByRole("tab", { name: "Logs" }).click();
@@ -113,7 +138,7 @@ test.describe("projects", () => {
     await expect(viewer).toBeVisible({ timeout: 15_000 });
     await expect.poll(() => viewer.locator(":scope > div > div").count()).toBeGreaterThan(0);
     await expect(viewer).toContainText(/\S/);
-    await saveScreenshot(page, testInfo, "project-sheet-logs", sheet);
+    await saveScreenshot(page, testInfo, "project-sheet-logs");
 
     // Environment
     await sheet.getByRole("tab", { name: "Environment" }).click();
@@ -134,7 +159,7 @@ test.describe("projects", () => {
       await typeInto(valueInput(sheet), edited);
       await sheet.getByTestId("env-save").click();
       await expect(toast(page, "Environment saved").first()).toBeVisible();
-      await saveScreenshot(page, testInfo, "project-sheet-env", sheet);
+      await saveScreenshot(page, testInfo, "project-sheet-environment");
 
       // Reload: ?open=<projectId> reopens the sheet.
       await page.reload();

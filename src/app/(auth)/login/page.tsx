@@ -4,9 +4,10 @@ import { getDb } from "@/lib/db/client";
 import { users } from "@/lib/db/schema";
 import { getInstanceSettings } from "@/lib/db/settings";
 import { SESSION_COOKIE, getSessionUser } from "@/lib/auth/session";
-import { AuthBackdrop } from "@/components/auth/auth-backdrop";
+import { AUTH_GLASS, AuthScreen } from "@/components/auth/auth-screen";
 import { LoginForm } from "@/components/login-form";
 import { Logo } from "@/components/logo";
+import { Wallpaper } from "@/components/wallpaper";
 
 export const dynamic = "force-dynamic";
 
@@ -24,32 +25,30 @@ export default async function LoginPage() {
   const settings = await getInstanceSettings();
 
   return (
-    <div className="relative flex min-h-dvh flex-col items-center justify-center p-4">
-      <AuthBackdrop loginBackground={settings.loginBackground} />
-      <div className="glass relative w-full max-w-sm rounded-[16px] p-8">
-        <div className="mb-6 flex flex-col items-center gap-3 text-center">
-          <Logo
-            logoType={settings.logoType}
-            logoPreset={settings.logoPreset}
-            accent={settings.accent}
-            size="lg"
-          />
-          <div>
-            <h1 className="font-display text-2xl font-semibold text-foreground">
-              {settings.title}
-            </h1>
-            {settings.slogan && (
-              <p className="mt-0.5 text-sm text-muted-foreground">{settings.slogan}</p>
-            )}
-          </div>
-          {settings.loginMessage && (
-            <p className="rounded-lg border border-border bg-background/50 px-3 py-2 text-sm text-muted-foreground">
+    <AuthScreen>
+      <Wallpaper value={settings.loginBackground} />
+      <div className="flex w-full max-w-sm flex-col items-center text-center">
+        <Logo
+          logoType={settings.logoType}
+          logoPreset={settings.logoPreset}
+          accent={settings.accent}
+          size="lg"
+          className="size-16 rounded-[22%] shadow-[0_12px_40px_-12px_rgb(0_0_0/0.8)]"
+        />
+        <h1 className="mt-6 text-3xl font-semibold tracking-tight text-balance text-white">{settings.title}</h1>
+        <p className="mt-2 text-sm text-pretty text-white/70">
+          {settings.slogan || "Welcome back. Sign in to continue."}
+        </p>
+
+        <div className={`${AUTH_GLASS} mt-8 w-full p-5 text-left sm:p-6`}>
+          {settings.loginMessage ? (
+            <p className="mb-5 rounded-xl border border-white/10 bg-black/25 px-3.5 py-2.5 text-sm text-pretty text-white/80">
               {settings.loginMessage}
             </p>
-          )}
+          ) : null}
+          <LoginForm />
         </div>
-        <LoginForm />
       </div>
-    </div>
+    </AuthScreen>
   );
 }

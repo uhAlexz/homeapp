@@ -36,7 +36,14 @@ export default function RootLayout({ children }: { children: ReactNode }) {
     <html lang="en" className="dark h-full antialiased">
       <body className="min-h-full flex flex-col bg-background text-foreground">
         <TooltipProvider delayDuration={300}>{children}</TooltipProvider>
-        <Toaster position="bottom-right" richColors={false} />
+        {/* On phones, toasts sit above the glass dock (see --dock-* in globals.css). */}
+        <Toaster
+          position="bottom-right"
+          richColors={false}
+          mobileOffset={{
+            bottom: "calc(var(--dock-height) + max(var(--dock-offset), env(safe-area-inset-bottom)) + 0.75rem)",
+          }}
+        />
         <ServiceWorkerRegister />
       </body>
     </html>

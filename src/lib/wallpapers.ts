@@ -51,15 +51,25 @@ export const WALLPAPER_GRAIN_STYLE: CSSProperties = {
   opacity: WALLPAPER_GRAIN_OPACITY,
 };
 
+/**
+ * Soft vignette: transparent centre darkening to black past the edges (stops beyond 100% keep
+ * the corners deep grey rather than pure black). Always the top layer.
+ */
+const vignette = (at: string, from = 56) =>
+  `radial-gradient(75% 70% at ${at}, transparent ${from}%, #000 140%)`;
+
 const PRESET_CSS: Record<WallpaperId, CSSProperties> = {
-  // Soft overhead light falling off into black, a faint fill from the lower left.
+  // Studio: a soft key light from above with a faint beam, side fills, a floor bounce and a vignette.
   graphite: {
     backgroundColor: "#000",
     backgroundImage: [
-      `radial-gradient(120% 75% at 50% -12%, ${w(0.17)} 0%, ${w(0.06)} 38%, transparent 68%)`,
-      `radial-gradient(55% 45% at 0% 100%, ${w(0.06)} 0%, transparent 70%)`,
-      `radial-gradient(40% 35% at 100% 70%, ${w(0.035)} 0%, transparent 70%)`,
-      "linear-gradient(180deg, #0b0b0b 0%, #000 100%)",
+      vignette("50% 36%"),
+      `conic-gradient(from 150deg at 50% -32%, transparent 0deg, ${w(0.045)} 30deg, transparent 60deg)`,
+      `radial-gradient(72% 58% at 50% -14%, ${w(0.2)} 0%, ${w(0.08)} 42%, ${w(0.02)} 66%, transparent 82%)`,
+      `radial-gradient(90% 34% at 50% 106%, ${w(0.075)} 0%, ${w(0.025)} 48%, transparent 80%)`,
+      `radial-gradient(34% 58% at -6% 52%, ${w(0.035)} 0%, transparent 75%)`,
+      `radial-gradient(34% 58% at 106% 52%, ${w(0.035)} 0%, transparent 75%)`,
+      "linear-gradient(180deg, #121212 0%, #0a0a0a 36%, #060606 70%, #080808 100%)",
     ].join(", "),
   },
   // A dark disc ringed by a thin corona, with a faint wide halo and sweep.
@@ -71,30 +81,46 @@ const PRESET_CSS: Record<WallpaperId, CSSProperties> = {
       `radial-gradient(90% 70% at 50% 38%, ${w(0.06)} 0%, transparent 70%)`,
     ].join(", "),
   },
-  // Horizontal mist bands drifting across the lower half.
+  // Layered horizontal haze: thin wide bands that thicken towards the bottom; the top stays dark.
   fog: {
     backgroundColor: "#030303",
     backgroundImage: [
-      `radial-gradient(70% 22% at 25% 62%, ${w(0.09)} 0%, transparent 75%)`,
-      `radial-gradient(60% 18% at 80% 72%, ${w(0.07)} 0%, transparent 75%)`,
-      `radial-gradient(90% 25% at 55% 86%, ${w(0.06)} 0%, transparent 75%)`,
-      `linear-gradient(180deg, transparent 0%, ${w(0.025)} 40%, ${w(0.07)} 62%, ${w(0.03)} 82%, transparent 100%)`,
+      vignette("50% 30%", 60),
+      `radial-gradient(70% 8% at 24% 46%, ${w(0.045)} 0%, ${w(0.02)} 45%, transparent 100%)`,
+      `radial-gradient(80% 10% at 72% 55%, ${w(0.065)} 0%, ${w(0.028)} 45%, transparent 100%)`,
+      `radial-gradient(95% 11% at 34% 65%, ${w(0.08)} 0%, ${w(0.035)} 45%, transparent 100%)`,
+      `radial-gradient(85% 10% at 80% 74%, ${w(0.075)} 0%, ${w(0.032)} 45%, transparent 100%)`,
+      `radial-gradient(115% 13% at 44% 84%, ${w(0.095)} 0%, ${w(0.04)} 45%, transparent 100%)`,
+      `radial-gradient(130% 20% at 60% 100%, ${w(0.11)} 0%, ${w(0.045)} 45%, transparent 100%)`,
+      "linear-gradient(180deg, #000 0%, #040404 34%, #0a0a0a 60%, #101010 80%, #0c0c0c 100%)",
     ].join(", "),
   },
-  // Long curved light bands rising from below, like dunes at night.
+  // Night dunes: dark ridges rising diagonally from the lower corners, each lit along its crest
+  // (opaque greys, so nearer dunes hide farther ones), under a faint moonlit sky.
   dune: {
     backgroundColor: "#000",
     backgroundImage: [
-      `radial-gradient(130% 60% at 28% 112%, ${w(0.22)} 0%, ${w(0.07)} 45%, transparent 64%)`,
-      `radial-gradient(110% 52% at 84% 106%, ${w(0.15)} 0%, ${w(0.04)} 45%, transparent 64%)`,
-      `radial-gradient(170% 80% at 45% 128%, transparent 50%, ${w(0.07)} 56%, transparent 62%)`,
-      `linear-gradient(180deg, #000 0%, #060606 70%, #0a0a0a 100%)`,
+      vignette("50% 30%", 58),
+      // Front-left ridge.
+      "radial-gradient(170% 130% at -30% 140%, #050505 0%, #080808 50%, #141414 57%, #222 59.4%, #2c2c2c 60%, transparent 60.4%)",
+      // Front-right ridge.
+      "radial-gradient(170% 140% at 130% 150%, #040404 0%, #070707 48%, #111 55.5%, #1c1c1c 57.5%, #242424 58%, transparent 58.4%)",
+      // Middle ridge.
+      "radial-gradient(200% 120% at 75% 125%, #030303 0%, #060606 42%, #0d0d0d 48.4%, #171717 49.6%, #1c1c1c 50%, transparent 50.5%)",
+      // Far ridge.
+      "radial-gradient(150% 100% at 10% 108%, #030303 0%, #050505 40%, #0a0a0a 46.5%, #121212 47.6%, #151515 48%, transparent 48.5%)",
+      // Moonlight from the upper left.
+      `radial-gradient(55% 45% at 18% -4%, ${w(0.08)} 0%, ${w(0.025)} 50%, transparent 80%)`,
+      "linear-gradient(170deg, #0f0f0f 0%, #070707 40%, #030303 70%, #000 100%)",
     ].join(", "),
   },
-  // Almost pure black with the faintest centre lift.
+  // Near-black with the faintest lift; the grain does the rest.
   void: {
     backgroundColor: "#000",
-    backgroundImage: `radial-gradient(90% 70% at 50% 40%, ${w(0.03)} 0%, transparent 70%)`,
+    backgroundImage: [
+      `radial-gradient(80% 60% at 50% 32%, ${w(0.028)} 0%, transparent 70%)`,
+      "linear-gradient(180deg, #050505 0%, #000 100%)",
+    ].join(", "),
   },
 };
 

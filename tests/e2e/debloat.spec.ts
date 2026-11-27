@@ -26,13 +26,13 @@ async function gotoDebloat(page: Page): Promise<Locator> {
 }
 
 function historyEntries(page: Page): Locator {
-  return page.getByTestId("debloat-history").getByRole("listitem");
+  return page.getByTestId("debloat-history").getByTestId("debloat-history-row");
 }
 
 async function waitForHistoryLoaded(page: Page): Promise<void> {
   const history = page.getByTestId("debloat-history");
   await expect(
-    history.getByRole("list").or(history.getByText("No cleanups yet", { exact: false })),
+    history.getByRole("table").or(history.getByText("No cleanups yet", { exact: false })),
   ).toBeVisible({ timeout: 20_000 });
 }
 
@@ -100,13 +100,17 @@ test.describe("debloat", () => {
     const dialog = page.getByRole("alertdialog");
     await expect(dialog).toBeVisible();
     await expect(dialog).toContainText("1 dangling image");
+    await saveScreenshot(page, testInfo, "debloat-confirm");
     await page.getByTestId("debloat-confirm-button").click();
 
     await expect(toast(page, /Cleaned up/).first()).toBeVisible({ timeout: 20_000 });
     await expect(dialog).toBeHidden();
     await expect(page.getByTestId("debloat-result")).toContainText("1 item removed");
     await expect(historyEntries(page)).toHaveCount(beforeHistory + 1, { timeout: 15_000 });
-    await expect(historyEntries(page).filter({ hasText: "1 item removed" }).first()).toBeVisible();
+    // Newest first; the Removed column reads "1 item".
+    await expect(
+      historyEntries(page).first().getByRole("cell", { name: "1 item", exact: true }),
+    ).toBeVisible();
 
     // The fresh plan no longer has the item and the total went down.
     await expect(page.getByTestId(itemTestId)).toHaveCount(0);

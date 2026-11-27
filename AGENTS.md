@@ -33,8 +33,11 @@ src/lib/debloat/        plan.ts (pure dry-run calc), execute.ts
 src/lib/adapters/       future module interfaces + registry (Cloudflare, Tailscale, GitProvider, Importer, Minecraft, McpToolRegistry)
 src/lib/wallpapers.ts   WALLPAPER_PRESETS, parseWallpaper (legacy dusk/porch/fog/plain mapped)
 src/lib/app-icons.ts    resolveImageIcon / resolveGroupIcon / appIconUrl; slugs in app-icons.generated.ts
-src/components/         icons.tsx (semantic reicon map + LOGO_ICONS), app-icon, status-dot, wallpaper,
-                        liquid-glass/ (vendored MIT, don't edit), shell (v1), status-window (v1, being removed), ui/ (shadcn)
+src/components/         icons.tsx (semantic reicon map + LOGO_ICONS), app-icon, status-dot, wallpaper, command-menu (⌘K),
+                        dock/ (glass dock; geometry in --dock-height/--dock-offset), home/ (Umbrel desktop),
+                        shell/ (sidebar, topbar), projects/, debloat/, settings/, auth/,
+                        liquid-glass/ (vendored MIT, don't edit), ui/ (shadcn)
+src/lib/nav.ts          HOME_NAV / SETTINGS_NAV / MODULE_NAV, breadcrumbs, isActive
 public/app-icons/       vendored logos; regenerate with `node scripts/fetch-app-icons.mjs`
 ```
 - Next middleware/proxy only checks cookie presence (edge can't hit SQLite); real validation happens in server layouts and route handlers via `requireUser()`.

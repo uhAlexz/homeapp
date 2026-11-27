@@ -1,25 +1,26 @@
 import { getInstanceSettings } from "@/lib/db/settings";
-import { SettingsForm } from "@/components/settings/settings-form";
+import { GeneralSettings } from "@/components/settings/general-settings";
+import { SettingsPage } from "@/components/settings/settings-page";
 
 export const dynamic = "force-dynamic";
 
 export const metadata = { title: "Settings" };
 
-export default async function SettingsPage() {
+/** Settings / General. The h1 stays "Settings" (sidebar + e2e rely on it). */
+export default async function SettingsGeneralPage() {
   const s = await getInstanceSettings();
   return (
-    <SettingsForm
-      settings={{
-        title: s.title,
-        slogan: s.slogan,
-        accent: s.accent,
-        logoType: s.logoType,
-        logoPreset: s.logoPreset,
-        hasLogoUpload: Boolean(s.logoFile),
-        loginBackground: s.loginBackground,
-        loginMessage: s.loginMessage,
-      }}
-      demoMode={process.env.HOME_DEMO_MODE === "true"}
-    />
+    <SettingsPage title="Settings" description="Your Home's name, slogan and logo.">
+      <GeneralSettings
+        settings={{
+          title: s.title,
+          slogan: s.slogan,
+          accent: s.accent,
+          logoType: s.logoType,
+          logoPreset: s.logoPreset,
+          hasLogoUpload: Boolean(s.logoFile),
+        }}
+      />
+    </SettingsPage>
   );
 }

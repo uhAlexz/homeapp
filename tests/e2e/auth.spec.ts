@@ -3,12 +3,11 @@ import {
   ADMIN,
   expectNoHorizontalOverflow,
   INSTANCE_TITLE,
-  isMobile,
   loginAndWaitForDashboard,
   loginViaUi,
   pathIs,
   saveScreenshot,
-  waitForHydration,
+  signOutViaUi,
 } from "./helpers";
 
 test.describe("auth", () => {
@@ -51,31 +50,27 @@ test.describe("auth", () => {
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(INSTANCE_TITLE);
   });
 
-  test("logout works", async ({ anonContext }, testInfo) => {
-    // Use a dedicated session: logout deletes the session server-side, so it
-    // must never be the shared admin storageState.
-    const page = await (await anonContext()).newPage();
-    await loginAndWaitForDashboard(page);
+  for (const from of ["/", "/projects"] as const) {
+    test(`logout works from ${from}`, async ({ anonContext }) => {
+      // Use a dedicated session: logout deletes the session server-side, so it
+      // must never be the shared admin storageState.
+      const page = await (await anonContext()).newPage();
+      await loginAndWaitForDashboard(page);
+      if (from !== "/") {
+        await page.goto(from);
+        await expect(page).toHaveURL(pathIs(from));
+      }
 
-    if (isMobile(testInfo)) {
-      const more = page.getByRole("button", { name: "More", exact: true });
-      await waitForHydration(more);
-      await more.click();
-      const sheet = page.getByRole("dialog", { name: "More" });
-      await expect(sheet).toBeVisible();
-      await sheet.getByRole("button", { name: "Sign out" }).click();
-    } else {
-      const userMenu = page.getByRole("button", { name: /signed in/i });
-      await waitForHydration(userMenu);
-      await userMenu.click();
-      await page.getByRole("menuitem", { name: "Sign out" }).click();
-    }
+      // Home: account button top-right. Management pages: sidebar account menu
+      // (inside the sidebar sheet on mobile).
+      await signOutViaUi(page);
 
-    await expect(page).toHaveURL(pathIs("/login"), { timeout: 15_000 });
-    await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
+      await expect(page).toHaveURL(pathIs("/login"), { timeout: 15_000 });
+      await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
 
-    // The session is gone: app routes bounce back to /login.
-    await page.goto("/projects");
-    await expect(page).toHaveURL(pathIs("/login"));
-  });
+      // The session is gone: app routes bounce back to /login.
+      await page.goto("/projects");
+      await expect(page).toHaveURL(pathIs("/login"));
+    });
+  }
 });

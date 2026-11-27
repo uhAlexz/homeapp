@@ -112,24 +112,31 @@ test.describe("pwa", () => {
     await expect(page.locator('link[rel="manifest"]')).toHaveAttribute("href", /manifest\.webmanifest/);
   });
 
-  test("bottom nav touch targets are at least 44x44", async ({ page }, testInfo) => {
-    test.skip(!isMobile(testInfo), "bottom nav only exists on mobile");
-    await page.goto("/");
-    const nav = mainNav(page);
-    await expect(nav).toBeVisible();
-    const targets = [
-      ...(await nav.getByRole("link").all()),
-      ...(await nav.getByRole("button").all()),
-    ];
-    expect(targets.length).toBe(5);
-    for (const target of targets) {
-      if (!(await target.isVisible())) continue;
-      const box = await target.boundingBox();
-      const label = (await target.textContent())?.trim() ?? "?";
-      expect(box, `bounding box for ${label}`).not.toBeNull();
-      expect(box!.width, `${label} width`).toBeGreaterThanOrEqual(44);
-      expect(box!.height, `${label} height`).toBeGreaterThanOrEqual(44);
+  test("dock touch targets are at least 44x44", async ({ page }, testInfo) => {
+    test.skip(!isMobile(testInfo), "touch targets are checked at the mobile viewport");
+    // Home dock: four links + Search. Management dock: the four links only.
+    for (const [path, expected] of [
+      ["/", 5],
+      ["/projects", 4],
+    ] as const) {
+      await test.step(path, async () => {
+        await page.goto(path);
+        await expect(page).toHaveURL(pathIs(path));
+        const dock = page.getByTestId("dock");
+        await expect(dock).toBeVisible();
+        await expect(mainNav(page)).toHaveAttribute("data-testid", "dock");
+        const targets = [...(await dock.getByRole("link").all()), ...(await dock.getByRole("button").all())];
+        expect(targets.length).toBe(expected);
+        for (const target of targets) {
+          await expect(target).toBeVisible();
+          const box = await target.boundingBox();
+          const label = (await target.getAttribute("aria-label")) ?? "?";
+          expect(box, `bounding box for ${label}`).not.toBeNull();
+          expect(box!.width, `${label} width`).toBeGreaterThanOrEqual(44);
+          expect(box!.height, `${label} height`).toBeGreaterThanOrEqual(44);
+        }
+        await expectNoHorizontalOverflow(page, path);
+      });
     }
-    await expectNoHorizontalOverflow(page, "/");
   });
 });

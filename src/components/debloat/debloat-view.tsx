@@ -1,12 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
-import { CircleAlert, Loader2, RefreshCw, X } from "lucide-react";
 import type { CleanupResponse, CleanupHistoryEntry, HistoryResponse } from "@/app/api/debloat/service";
+import { Check, Close, Loader, Restart, Warning } from "@/components/icons";
+import { GlassSlideToConfirm } from "@/components/liquid-glass";
+import { PageBody, PageHeader } from "@/components/page-header";
 import {
   AlertDialog,
-  AlertDialogAction,
   AlertDialogCancel,
   AlertDialogContent,
   AlertDialogDescription,
@@ -15,6 +16,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { DEBLOAT_CATEGORIES, sumBytes } from "@/lib/debloat/plan";
 import type {
@@ -28,10 +30,11 @@ import { formatBytes } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { CategorySection } from "./category-section";
 import { CleanupHistory } from "./cleanup-history";
-import { CATEGORY_META, countLabel, exactBytes, plural, scannedLabel } from "./copy";
+import { CATEGORY_META, countLabel, exactBytes, formatWhen, plural, scannedLabel } from "./copy";
 
 type Selection = Record<DebloatCategory, ReadonlySet<string>>;
 type Outcome<T> = { ok: true; data: T } | { ok: false; status: number; error: string };
+type ConfirmLine = { category: DebloatCategory; label: string; bytes: number };
 
 async function request<T>(url: string, init?: RequestInit): Promise<Outcome<T>> {
   try {
@@ -64,45 +67,35 @@ function defaultOpen(): Record<DebloatCategory, boolean> {
   return out;
 }
 
-const STEPS = ["Scan", "Review", "Clean up"] as const;
+/** Mobile targets are ≥44px; desktop stays Dokploy-compact. */
+const TOUCH = "h-11 md:h-8";
 
-function Steps({ current }: { current: 1 | 2 | 3 }) {
+function StatCard({ label, children, hint }: { label: string; children: ReactNode; hint?: ReactNode }) {
   return (
-    <ol aria-label="Steps" className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
-      {STEPS.map((label, i) => {
-        const n = i + 1;
-        const active = n === current;
-        return (
-          <li
-            key={label}
-            aria-current={active ? "step" : undefined}
-            className={cn("flex items-center gap-2", active ? "text-foreground" : "text-muted-foreground")}
-          >
-            <span
-              className={cn(
-                "flex size-6 items-center justify-center rounded-full border text-xs tabular-nums",
-                active ? "border-primary text-primary" : n < current ? "border-border" : "border-border/60",
-              )}
-            >
-              {n}
-            </span>
-            {label}
-          </li>
-        );
-      })}
-    </ol>
+    <Card size="sm" className="gap-1 px-4 py-4">
+      <p className="text-sm text-muted-foreground">{label}</p>
+      <div className="min-h-8 min-w-0 text-2xl leading-8 font-semibold tracking-tight text-foreground tabular-nums">
+        {children}
+      </div>
+      <div className="min-h-4 truncate text-xs text-muted-foreground">{hint}</div>
+    </Card>
   );
 }
 
 function LoadingState() {
   return (
     <div className="space-y-4" aria-busy="true" aria-label="Scanning">
-      <div className="rounded-xl border border-border bg-card p-5 sm:p-6">
-        <Skeleton className="h-14 w-48" />
-        <Skeleton className="mt-3 h-4 w-32" />
+      <div className="grid gap-3 sm:grid-cols-3">
+        {[0, 1, 2].map((i) => (
+          <Card key={i} size="sm" className="gap-2 px-4 py-4">
+            <Skeleton className="h-4 w-24" />
+            <Skeleton className="h-7 w-28" />
+            <Skeleton className="h-3 w-20" />
+          </Card>
+        ))}
       </div>
       {DEBLOAT_CATEGORIES.map((cat) => (
-        <Skeleton key={cat} className="h-14 rounded-xl" />
+        <Skeleton key={cat} className="h-16 rounded-xl" />
       ))}
     </div>
   );
@@ -115,8 +108,10 @@ export function DebloatView({ demoMode }: { demoMode: boolean }) {
   const [scanning, setScanning] = useState(true);
   const [scanError, setScanError] = useState<string | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
-  const [confirm, setConfirm] = useState<{ label: string; counts: string[] }>({ label: "", counts: [] });
+  const [confirm, setConfirm] = useState<{ bytes: string; lines: ConfirmLine[] }>({ bytes: "", lines: [] });
   const [cleaning, setCleaning] = useState(false);
+  const [cleaningVia, setCleaningVia] = useState<"slider" | "button" | null>(null);
+  const cleaningRef = useRef(false);
   const [lastResult, setLastResult] = useState<CleanupResult | null>(null);
   const [history, setHistory] = useState<CleanupHistoryEntry[] | null>(null);
   const [historyError, setHistoryError] = useState<string | null>(null);
@@ -181,14 +176,14 @@ export function DebloatView({ demoMode }: { demoMode: boolean }) {
   const selectedBytes = sumBytes(selectedItems);
 
   function openConfirm() {
-    const counts = new Map<DebloatCategory, number>();
-    for (const item of selectedItems) counts.set(item.category, (counts.get(item.category) ?? 0) + 1);
+    const byCat = new Map<DebloatCategory, DebloatItem[]>();
+    for (const item of selectedItems) byCat.set(item.category, [...(byCat.get(item.category) ?? []), item]);
     // Snapshot so the dialog doesn't change while it closes over a refreshed plan.
     setConfirm({
-      label: `Clean up ${formatBytes(selectedBytes)}`,
-      counts: DEBLOAT_CATEGORIES.flatMap((cat) => {
-        const n = counts.get(cat);
-        return n ? [countLabel(cat, n)] : [];
+      bytes: formatBytes(selectedBytes),
+      lines: DEBLOAT_CATEGORIES.flatMap((cat) => {
+        const items = byCat.get(cat);
+        return items?.length ? [{ category: cat, label: countLabel(cat, items.length), bytes: sumBytes(items) }] : [];
       }),
     });
     setConfirmOpen(true);
@@ -210,18 +205,22 @@ export function DebloatView({ demoMode }: { demoMode: boolean }) {
     setSelection((prev) => (prev ? { ...prev, [cat]: new Set(ids) } : prev));
   }
 
-  async function cleanUp() {
-    if (selectedItems.length === 0) return;
+  async function cleanUp(via: "slider" | "button") {
+    if (cleaningRef.current || selectedItems.length === 0) return;
     const body: DebloatSelection = {};
     for (const item of selectedItems) (body[item.category] ??= []).push(item.id);
 
+    cleaningRef.current = true;
     setCleaning(true);
+    setCleaningVia(via);
     const outcome = await request<CleanupResponse>("/api/debloat/cleanup", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ confirm: true, selection: body }),
     });
+    cleaningRef.current = false;
     setCleaning(false);
+    setCleaningVia(null);
     setConfirmOpen(false);
 
     if (!outcome.ok) {
@@ -247,149 +246,198 @@ export function DebloatView({ demoMode }: { demoMode: boolean }) {
   }
 
   const busy = scanning || cleaning;
-  const step: 1 | 2 | 3 = cleaning || lastResult ? 3 : plan ? 2 : 1;
   const cleanupLabel = `Clean up ${formatBytes(selectedBytes)}`;
+  const lastCleanup = history?.[0] ?? null;
 
   return (
-    <div className="space-y-6">
-      <Steps current={step} />
-
-      {demoMode ? (
-        <p className="text-sm text-muted-foreground">Demo mode: these are sample containers and images.</p>
-      ) : null}
-
-      {scanError ? (
-        <section
-          role="alert"
-          className="flex flex-col items-start gap-3 rounded-xl border border-status-error/40 bg-card p-5"
-        >
-          <div className="flex items-start gap-3">
-            <CircleAlert className="mt-0.5 size-5 shrink-0 text-status-error" aria-hidden />
-            <div>
-              <p className="text-sm font-medium text-foreground">The scan didn&apos;t finish</p>
-              <p className="mt-1 text-sm text-muted-foreground">{scanError}</p>
-            </div>
-          </div>
-          <Button variant="outline" className="h-11 md:h-9" onClick={rescan} disabled={scanning}>
-            {scanning ? <Loader2 className="animate-spin" aria-hidden /> : <RefreshCw aria-hidden />}
-            Try again
+    <>
+      <PageHeader
+        title="Debloat"
+        description="Find what's taking up space and clear it safely."
+        actions={
+          <Button variant="outline" className={TOUCH} onClick={rescan} disabled={busy}>
+            {scanning ? (
+              <Loader aria-hidden className="size-4 animate-spin" />
+            ) : (
+              <Restart aria-hidden className="size-4" />
+            )}
+            Scan again
           </Button>
-        </section>
-      ) : !plan || !selection ? (
-        <LoadingState />
-      ) : (
-        <>
-          <section className="flex flex-col gap-4 rounded-xl border border-border bg-card p-5 sm:flex-row sm:items-end sm:justify-between sm:p-6">
-            <div>
-              <p
-                data-testid="debloat-total"
-                title={exactBytes(plan.totalBytes)}
-                className="font-display text-5xl leading-none font-semibold tracking-tight text-foreground tabular-nums sm:text-6xl"
-              >
-                {formatBytes(plan.totalBytes)}
-              </p>
-              <p className="mt-2 text-sm text-muted-foreground">can be reclaimed</p>
-              {plan.totalBytes === 0 ? (
-                <p className="mt-1 text-sm text-muted-foreground">
-                  Nothing to clean up right now. Check back after your next update.
-                </p>
-              ) : null}
+        }
+      />
+      <PageBody className="max-w-6xl space-y-4">
+        {demoMode ? (
+          <p className="text-xs text-muted-foreground">Demo mode: these are sample containers and images.</p>
+        ) : null}
+
+        {scanError ? (
+          <Card role="alert" className="px-4">
+            <div className="flex items-start gap-3">
+              <Warning aria-hidden className="mt-0.5 size-5 shrink-0 text-status-error" />
+              <div className="min-w-0 space-y-1">
+                <p className="text-sm font-medium text-foreground">The scan didn&apos;t finish</p>
+                <p className="text-sm break-words text-muted-foreground">{scanError}</p>
+              </div>
             </div>
-            <div className="flex items-center gap-3">
-              <span className="text-sm text-muted-foreground" aria-live="polite">
-                {scanning ? "Scanning…" : scannedLabel(plan.scannedAt, now)}
-              </span>
-              <Button variant="outline" className="h-11 md:h-9" onClick={rescan} disabled={busy}>
-                {scanning ? <Loader2 className="animate-spin" aria-hidden /> : <RefreshCw aria-hidden />}
-                Scan again
+            <div>
+              <Button variant="outline" className={TOUCH} onClick={rescan} disabled={scanning}>
+                {scanning ? (
+                  <Loader aria-hidden className="size-4 animate-spin" />
+                ) : (
+                  <Restart aria-hidden className="size-4" />
+                )}
+                Try again
               </Button>
             </div>
-          </section>
+          </Card>
+        ) : !plan || !selection ? (
+          <LoadingState />
+        ) : (
+          <>
+            <div className="grid gap-3 sm:grid-cols-3">
+              <StatCard
+                label="Reclaimable"
+                hint={
+                  <span aria-live="polite">
+                    {scanning
+                      ? "Scanning…"
+                      : plan.totalBytes === 0
+                        ? "Nothing to clean up right now"
+                        : scannedLabel(plan.scannedAt, now)}
+                  </span>
+                }
+              >
+                <span data-testid="debloat-total" title={exactBytes(plan.totalBytes)}>
+                  {formatBytes(plan.totalBytes)}
+                </span>
+              </StatCard>
+              <StatCard
+                label="Selected"
+                hint={plural(selectedItems.length, "item", "items")}
+              >
+                <span title={exactBytes(selectedBytes)}>{formatBytes(selectedBytes)}</span>
+              </StatCard>
+              <StatCard
+                label="Last cleanup"
+                hint={
+                  historyError
+                    ? "History unavailable"
+                    : history === null
+                      ? null
+                      : lastCleanup
+                        ? `Reclaimed ${formatBytes(lastCleanup.bytesReclaimed)}`
+                        : "Your first cleanup will show up here"
+                }
+              >
+                {history === null && !historyError ? (
+                  <Skeleton className="mt-1 h-6 w-32" />
+                ) : lastCleanup ? (
+                  <time dateTime={lastCleanup.at} className="block truncate text-base leading-8 font-medium">
+                    {formatWhen(lastCleanup.at)}
+                  </time>
+                ) : (
+                  <span className="text-muted-foreground">{historyError ? "Unknown" : "Never"}</span>
+                )}
+              </StatCard>
+            </div>
 
-          {lastResult ? <ResultPanel result={lastResult} onDismiss={() => setLastResult(null)} /> : null}
+            {lastResult ? <ResultPanel result={lastResult} onDismiss={() => setLastResult(null)} /> : null}
 
-          <div className="space-y-3">
-            {DEBLOAT_CATEGORIES.map((cat) => (
-              <CategorySection
-                key={cat}
-                category={cat}
-                items={plan.categories[cat].items}
-                bytes={plan.categories[cat].bytes}
-                selected={selection[cat]}
-                open={open[cat]}
-                disabled={busy}
-                onOpenChange={(value) => setOpen((prev) => ({ ...prev, [cat]: value }))}
-                onToggleItem={(id, checked) => toggleItem(cat, id, checked)}
-                onToggleAll={(checked) => toggleCategory(cat, checked)}
-              />
-            ))}
+            <div className="space-y-3">
+              {DEBLOAT_CATEGORIES.map((cat) => (
+                <CategorySection
+                  key={cat}
+                  category={cat}
+                  items={plan.categories[cat].items}
+                  bytes={plan.categories[cat].bytes}
+                  selected={selection[cat]}
+                  open={open[cat]}
+                  disabled={busy}
+                  onOpenChange={(value) => setOpen((prev) => ({ ...prev, [cat]: value }))}
+                  onToggleItem={(id, checked) => toggleItem(cat, id, checked)}
+                  onToggleAll={(checked) => toggleCategory(cat, checked)}
+                />
+              ))}
 
-            {/* Sticky above the mobile bottom nav (min-h-14 + safe area); inline on desktop. */}
-            <div className="sticky bottom-[calc(3.5rem+env(safe-area-inset-bottom)+0.5rem)] z-30 md:static">
-              <div className="glass flex items-center justify-between gap-3 rounded-xl p-3 md:border-border md:bg-card md:backdrop-blur-none">
-                <p className="min-w-0 text-sm text-muted-foreground">
-                  {selectedItems.length === 0
-                    ? "Nothing selected"
-                    : `${plural(selectedItems.length, "item", "items")} selected`}
-                </p>
-                <Button
-                  data-testid="debloat-cleanup-button"
-                  className="h-11 px-4 tabular-nums active:scale-[0.97] md:h-9"
-                  disabled={selectedItems.length === 0 || busy}
-                  onClick={openConfirm}
-                >
-                  {cleaning ? <Loader2 className="animate-spin" aria-hidden /> : null}
-                  {cleanupLabel}
-                </Button>
+              {/* Sticky action bar: just above the mobile dock (see --dock-* in globals.css), near the bottom on desktop. */}
+              <div className="sticky bottom-[calc(var(--dock-height)+max(var(--dock-offset),env(safe-area-inset-bottom))+0.75rem)] z-20 pt-1 md:bottom-4">
+                <div className="flex items-center justify-between gap-3 rounded-xl border border-border bg-card/90 py-2.5 pr-2.5 pl-4 shadow-[0_12px_32px_-12px_rgb(0_0_0/0.8)] backdrop-blur-xl">
+                  <p className="min-w-0 truncate text-sm text-muted-foreground" aria-live="polite">
+                    {selectedItems.length === 0
+                      ? "Nothing selected"
+                      : `${plural(selectedItems.length, "item", "items")} selected`}
+                  </p>
+                  <Button
+                    data-testid="debloat-cleanup-button"
+                    className={cn(TOUCH, "px-4 tabular-nums active:scale-[0.97]")}
+                    disabled={selectedItems.length === 0 || busy}
+                    onClick={openConfirm}
+                  >
+                    {cleaning ? <Loader aria-hidden className="size-4 animate-spin" /> : null}
+                    {cleanupLabel}
+                  </Button>
+                </div>
               </div>
             </div>
-          </div>
-        </>
-      )}
+          </>
+        )}
 
-      <CleanupHistory entries={history} error={historyError} />
+        <CleanupHistory entries={history} error={historyError} />
+      </PageBody>
 
       <AlertDialog open={confirmOpen} onOpenChange={(value) => !cleaning && setConfirmOpen(value)}>
-        <AlertDialogContent>
+        <AlertDialogContent className="data-[size=default]:max-w-[calc(100%-2rem)] data-[size=default]:sm:max-w-md">
           <AlertDialogHeader>
-            <AlertDialogTitle className="tabular-nums">{confirm.label}?</AlertDialogTitle>
-            <AlertDialogDescription asChild>
-              <div className="space-y-3">
-                <ul className="space-y-1 text-foreground">
-                  {confirm.counts.map((line) => (
-                    <li key={line} className="tabular-nums">
-                      {line}
-                    </li>
-                  ))}
-                </ul>
-                <p>
-                  This permanently removes the selected items. Running containers and anything in use are
-                  never touched.
-                </p>
-              </div>
+            <AlertDialogTitle className="tabular-nums">Clean up {confirm.bytes}?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This permanently removes the selected items. Running containers and anything in use are never
+              touched.
             </AlertDialogDescription>
           </AlertDialogHeader>
+
+          <ul className="divide-y divide-border rounded-lg border border-border text-sm">
+            {confirm.lines.map((line) => (
+              <li key={line.category} className="flex items-center justify-between gap-3 px-3 py-2">
+                <span className="min-w-0 truncate text-foreground tabular-nums">{line.label}</span>
+                <span className="shrink-0 text-muted-foreground tabular-nums">{formatBytes(line.bytes)}</span>
+              </li>
+            ))}
+          </ul>
+
+          <GlassSlideToConfirm
+            onConfirm={() => cleanUp("slider")}
+            pendingLabel="Cleaning up"
+            successLabel="Cleaned up"
+            errorLabel="Slide to try again"
+            fillClassName="bg-destructive text-white"
+            threshold={0.9}
+            size="md"
+            disabled={cleaning && cleaningVia === "button"}
+          >
+            {`Slide to clean up ${confirm.bytes}`}
+          </GlassSlideToConfirm>
+
           <AlertDialogFooter>
-            <AlertDialogCancel className="h-11 md:h-8" disabled={cleaning}>
+            <AlertDialogCancel className={TOUCH} disabled={cleaning}>
               Cancel
             </AlertDialogCancel>
-            <AlertDialogAction
+            {/* Keyboard/assistive alternative to the slider (and the e2e hook). */}
+            <Button
+              variant="destructive"
               data-testid="debloat-confirm-button"
-              className="h-11 md:h-8"
+              className={TOUCH}
               disabled={cleaning}
-              onClick={(e) => {
-                // Keep the dialog open until the request finishes.
-                e.preventDefault();
-                void cleanUp();
-              }}
+              onClick={() => void cleanUp("button")}
             >
-              {cleaning ? <Loader2 className="animate-spin" aria-hidden /> : null}
+              {cleaning && cleaningVia === "button" ? (
+                <Loader aria-hidden className="size-4 animate-spin" />
+              ) : null}
               Clean up
-            </AlertDialogAction>
+            </Button>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </div>
+    </>
   );
 }
 
@@ -397,46 +445,46 @@ function ResultPanel({ result, onDismiss }: { result: CleanupResult; onDismiss: 
   const failures = result.results.filter((r) => !r.ok);
   const removed = result.results.length - failures.length;
   return (
-    <section
-      data-testid="debloat-result"
-      aria-live="polite"
-      className={cn(
-        "rounded-xl border bg-card p-4 sm:p-5",
-        failures.length > 0 ? "border-status-error/40" : "border-status-running/40",
-      )}
-    >
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <p className="text-sm font-medium text-foreground">
+    <Card data-testid="debloat-result" aria-live="polite" size="sm" className="gap-0 py-0">
+      <CardHeader className="flex items-start gap-3 py-3">
+        {failures.length > 0 ? (
+          <Warning aria-hidden className="mt-0.5 size-4 shrink-0 text-status-warning" />
+        ) : (
+          <Check aria-hidden className="mt-0.5 size-4 shrink-0 text-status-running" />
+        )}
+        <div className="min-w-0 flex-1 space-y-0.5">
+          <CardTitle className="text-sm">
             Cleaned up <span className="tabular-nums">{formatBytes(result.reclaimedBytes)}</span>
-          </p>
-          <p className="mt-1 text-sm text-muted-foreground">
+          </CardTitle>
+          <CardDescription>
             {plural(removed, "item removed", "items removed")}
             {failures.length > 0 ? `, ${plural(failures.length, "item", "items")} failed` : ""}.
-          </p>
+          </CardDescription>
         </div>
         <Button
           variant="ghost"
           size="icon"
-          className="size-11 md:size-8"
+          className="-my-1 size-11 shrink-0 md:size-8"
           onClick={onDismiss}
           aria-label="Dismiss result"
         >
-          <X aria-hidden />
+          <Close aria-hidden className="size-4" />
         </Button>
-      </div>
+      </CardHeader>
       {failures.length > 0 ? (
-        <ul className="mt-3 divide-y divide-border rounded-lg border border-border">
-          {failures.map(({ item, error }) => (
-            <li key={`${item.category}:${item.id}`} className="px-3 py-2">
-              <p className="truncate text-sm text-foreground" title={item.label}>
-                {item.label}
-              </p>
-              <p className="text-xs break-words text-status-error">{error ?? "Unknown error"}</p>
-            </li>
-          ))}
-        </ul>
+        <CardContent className="pb-3">
+          <ul className="divide-y divide-border rounded-lg border border-border">
+            {failures.map(({ item, error }) => (
+              <li key={`${item.category}:${item.id}`} className="px-3 py-2">
+                <p className="truncate font-mono text-[13px] text-foreground" title={item.label}>
+                  {item.label}
+                </p>
+                <p className="text-xs break-words text-status-error">{error ?? "Unknown error"}</p>
+              </li>
+            ))}
+          </ul>
+        </CardContent>
       ) : null}
-    </section>
+    </Card>
   );
 }

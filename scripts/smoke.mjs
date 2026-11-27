@@ -1,8 +1,15 @@
-// Phase A smoke test: drives onboarding → dashboard → nav → settings →
-// logout → login in Chromium at desktop + mobile sizes, checks PWA assets,
-// service worker registration, and collects console errors.
-// Usage: node scripts/smoke.mjs   (expects `next start -p 3100` already running
-// with HOME_DATA_DIR set and HOME_DEMO_MODE=true)
+// Smoke test (design system v2): drives onboarding → Home → management pages →
+// settings → logout → login in Chromium at desktop + mobile sizes, then the
+// projects organizer and a debloat cleanup; checks PWA assets, service worker
+// registration, and collects console errors.
+//
+// Onboarding (all three steps, both viewports) and the mobile debloat
+// before / confirm / after screens are written to artifacts/screenshots/v2/
+// as <project>-<page>.png next to the Playwright suite's screenshots; the rest
+// goes to artifacts/screenshots/v2/smoke/.
+//
+// Usage: node scripts/smoke.mjs   (expects the app already serving on :3100
+// with a FRESH HOME_DATA_DIR and HOME_DEMO_MODE=true, e.g. scripts/e2e-server.mjs)
 import { chromium } from "playwright";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
@@ -10,10 +17,11 @@ import { fileURLToPath } from "node:url";
 
 const root = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
 const BASE = process.env.SMOKE_BASE_URL ?? "http://localhost:3100";
-const SHOTS = path.join(root, "artifacts", "screenshots", "phase-a");
-const SHOTS_B1 = path.join(root, "artifacts", "screenshots", "phase-b1");
+const V2 = path.join(root, "artifacts", "screenshots", "v2");
+const SHOTS = path.join(V2, "smoke");
 mkdirSync(SHOTS, { recursive: true });
-mkdirSync(SHOTS_B1, { recursive: true });
+const DESKTOP = "desktop-chromium";
+const MOBILE = "mobile-chromium";
 
 const consoleErrors = [];
 const results = [];
@@ -29,26 +37,115 @@ function watch(page, tag) {
   page.on("pageerror", (err) => consoleErrors.push(`[${tag}] ${err.message}`));
 }
 
+/**
+ * Full-page screenshot. The viewport is temporarily grown to fit all content
+ * (document or the desktop management panel, which scrolls internally) so fixed
+ * layers like the wallpaper and the dock render where they would on a tall screen.
+ */
 async function shot(page, name, dir = SHOTS) {
   const file = path.join(dir, `${name}.png`);
+  const original = page.viewportSize();
+  const extra = await page
+    .evaluate(() => {
+      // Overlays (sheets, dialogs, the command menu) are captured as the user sees them.
+      if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return 0;
+      const doc = document.documentElement;
+      let grow = Math.max(0, doc.scrollHeight - window.innerHeight);
+      const panel = document.querySelector('[data-testid="app-content"]');
+      if (panel) grow = Math.max(grow, panel.scrollHeight - panel.clientHeight);
+      return grow;
+    })
+    .catch(() => 0);
   try {
-    await page.screenshot({ path: file, fullPage: true, timeout: 60000 });
-  } catch {
-    await page.screenshot({ path: file, fullPage: false, timeout: 60000 });
+    if (original && extra > 0) {
+      await page.setViewportSize({ width: original.width, height: Math.min(original.height + extra, 8000) });
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    }
+    await page.screenshot({ path: file, timeout: 60000 });
+  } finally {
+    if (original && extra > 0) await page.setViewportSize(original);
   }
-  console.log(`  screenshot ${name}.png`);
+  console.log(`  screenshot ${path.relative(V2, file)}`);
 }
 
 const USER = { username: "admin", password: "smoke-test-password-1" };
 
-// Assumes the page is already on /onboarding (zero-user state).
-async function onboardingFlow(page) {
-  await page.fill("#ob-username", USER.username);
+const MOBILE_CONTEXT = {
+  viewport: { width: 390, height: 844 },
+  isMobile: true,
+  hasTouch: true,
+  deviceScaleFactor: 3,
+};
+
+/** Waits until React has hydrated the element (it attaches `__reactProps$*` to owned nodes). */
+async function waitForHydration(locator, timeout = 20000) {
+  await locator.waitFor({ state: "attached", timeout });
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    const ok = await locator
+      .evaluate((el) => Object.keys(el).some((k) => k.startsWith("__reactProps$")))
+      .catch(() => false);
+    if (ok) return;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  throw new Error("element never hydrated");
+}
+
+/**
+ * Lets the service worker install and take control before the flow starts:
+ * src/components/sw-register.tsx reloads the page once a fresh worker activates,
+ * and a screenshot taken mid-reload can hang in Chromium.
+ */
+async function primeServiceWorker(page) {
+  await page.goto(`${BASE}/offline`, { waitUntil: "load" });
+  const deadline = Date.now() + 20000;
+  while (Date.now() < deadline) {
+    const controlled = await page
+      .evaluate(() => !!navigator.serviceWorker && navigator.serviceWorker.controller !== null)
+      .catch(() => false);
+    if (controlled) break;
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  await page.waitForLoadState("load");
+  await page.waitForTimeout(300); // the one-time reload, if any, has started by now
+  await page.waitForLoadState("load");
+}
+
+async function noHOverflow(page, tag) {
+  const dims = await page.evaluate(() => ({
+    sw: document.documentElement.scrollWidth,
+    iw: window.innerWidth,
+  }));
+  check(`${tag} no horizontal overflow`, dims.sw <= dims.iw + 1, `scrollWidth=${dims.sw} innerWidth=${dims.iw}`);
+}
+
+/** The instance title is the (visually hidden) h1 on Home and the visible h1 on login. */
+async function waitForTitle(page, title) {
+  await page.getByRole("heading", { name: title, exact: true, level: 1 }).waitFor({ state: "attached", timeout: 15000 });
+}
+
+/**
+ * Walks the onboarding wizard on /onboarding (zero-user state), capturing every
+ * step as v2/<project>-onboarding-step<N>.png. `finish: false` stops on the
+ * summary without creating the admin.
+ */
+async function onboardingFlow(page, project, { finish = true } = {}) {
+  const username = page.locator("#ob-username");
+  await waitForHydration(username);
+  await shot(page, `${project}-onboarding-step1`, V2);
+  await username.fill(USER.username);
   await page.fill("#ob-password", USER.password);
   await page.fill("#ob-confirm", USER.password);
   await page.getByRole("button", { name: "Continue" }).click();
+  await page.locator("#ob-title").waitFor({ timeout: 10000 });
+  await shot(page, `${project}-onboarding-step2`, V2);
   await page.getByRole("button", { name: "Continue" }).click();
-  await page.getByRole("button", { name: "Finish setup" }).click();
+  const finishBtn = page.getByRole("button", { name: "Finish setup" });
+  await finishBtn.waitFor({ timeout: 10000 });
+  await shot(page, `${project}-onboarding-step3`, V2);
+  await noHOverflow(page, `${project} onboarding`);
+  if (!finish) return;
+  await finishBtn.click();
   await page.waitForURL(`${BASE}/`, { timeout: 15000 });
 }
 
@@ -95,32 +192,48 @@ async function checkAssets() {
   }
 }
 
+async function comingSoon(page) {
+  await page.goto(`${BASE}/modules/cloudflare`, { waitUntil: "domcontentloaded" });
+  await page.getByRole("heading", { name: "Cloudflare", level: 1 }).waitFor({ timeout: 15000 });
+  await page
+    .getByTestId("module-coming-soon")
+    .locator('[data-slot="badge"]', { hasText: "Coming soon" })
+    .waitFor({ timeout: 15000 });
+}
+
 async function desktop(browser) {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await ctx.newPage();
   watch(page, "desktop");
+  await primeServiceWorker(page);
 
   // --- onboarding (fresh DB: zero users) ---
   await page.goto(`${BASE}/`, { waitUntil: "domcontentloaded" });
   await page.waitForURL("**/onboarding**", { timeout: 15000 });
-  await shot(page, "onboarding-desktop");
-  await onboardingFlow(page);
-  await page.getByRole("heading", { name: "Home" }).waitFor({ timeout: 15000 });
-  await shot(page, "dashboard-desktop");
+  await onboardingFlow(page, DESKTOP);
+  await waitForTitle(page, "Home");
+  await page.getByTestId("dock").waitFor({ timeout: 15000 });
+  check("Home has no sidebar", (await page.getByTestId("account-menu").count()) === 0);
+  await shot(page, "home-desktop");
 
-  // --- nav sweep ---
-  for (const [path, name] of [
+  // --- nav sweep (management shell: sidebar + top bar) ---
+  for (const [p, name] of [
     ["/projects", "Projects"],
     ["/debloat", "Debloat"],
     ["/settings", "Settings"],
+    ["/settings/appearance", "Appearance"],
+    ["/settings/account", "Account"],
+    ["/settings/about", "About"],
     ["/modules/cloudflare", "Cloudflare"],
   ]) {
-    await page.goto(`${BASE}${path}`, { waitUntil: "domcontentloaded" });
-    await page.getByRole("heading", { name, exact: true }).first().waitFor({ timeout: 15000 });
+    await page.goto(`${BASE}${p}`, { waitUntil: "domcontentloaded" });
+    await page.getByRole("heading", { name, exact: true, level: 1 }).waitFor({ timeout: 15000 });
+    check(`${p} renders in the sidebar shell`, await page.getByTestId("account-menu").isVisible());
   }
 
   // --- settings save ---
   await page.goto(`${BASE}/settings`, { waitUntil: "domcontentloaded" });
+  await waitForHydration(page.locator("#set-title"));
   await page.fill("#set-title", "Smoke Manor");
   await page.getByRole("button", { name: "Save branding" }).click();
   await page.getByText("Settings saved").waitFor({ timeout: 10000 });
@@ -129,25 +242,26 @@ async function desktop(browser) {
   check("settings title persists", titleVal === "Smoke Manor", `value=${titleVal}`);
   await shot(page, "settings-desktop");
 
-  // dashboard shows new title
+  // Home shows the new title
   await page.goto(`${BASE}/`, { waitUntil: "domcontentloaded" });
-  await page.getByRole("heading", { name: "Smoke Manor" }).waitFor({ timeout: 15000 });
+  await waitForTitle(page, "Smoke Manor");
 
   // --- coming soon page ---
-  await page.goto(`${BASE}/modules/cloudflare`, { waitUntil: "domcontentloaded" });
-  await page.getByRole("heading", { name: "Cloudflare" }).waitFor({ timeout: 15000 });
-  await page.locator('[data-slot="badge"]', { hasText: "Coming soon" }).waitFor({ timeout: 15000 });
+  await comingSoon(page);
   await shot(page, "coming-soon-desktop");
 
-  // --- logout ---
-  await page.getByRole("button", { name: /signed in/i }).click();
-  await page.getByRole("menuitem", { name: /sign out/i }).click();
+  // --- logout (sidebar account menu) ---
+  const account = page.getByTestId("account-menu");
+  await waitForHydration(account);
+  await account.click();
+  await page.getByTestId("sign-out").click();
   await page.waitForURL("**/login**", { timeout: 15000 });
+  await waitForTitle(page, "Smoke Manor");
   await shot(page, "login-desktop");
 
   // --- login again ---
   await loginFlow(page);
-  await page.getByRole("heading", { name: "Smoke Manor" }).waitFor({ timeout: 15000 });
+  await waitForTitle(page, "Smoke Manor");
 
   // --- service worker ---
   const swState = await page.evaluate(async () => {
@@ -160,70 +274,81 @@ async function desktop(browser) {
   const controlled = await page.evaluate(() => !!navigator.serviceWorker.controller);
   check("service worker controls page", controlled === true);
 
+  // --- sign out from Home (account button) ---
+  await page.goto(`${BASE}/`, { waitUntil: "domcontentloaded" });
+  const homeAccount = page.getByTestId("home-account");
+  await waitForHydration(homeAccount);
+  await homeAccount.click();
+  await page.getByRole("menuitem", { name: "Sign out" }).click();
+  await page.waitForURL("**/login**", { timeout: 15000 });
+  check("sign out from Home", true);
+
   await ctx.close();
 }
 
-async function mobileOnboardingShot(browser) {
-  // Must run while the database still has zero users.
-  const ctx = await browser.newContext({
-    viewport: { width: 390, height: 844 },
-    isMobile: true,
-    hasTouch: true,
-    deviceScaleFactor: 3,
-  });
+async function mobileOnboardingShots(browser) {
+  // Must run while the database still has zero users; stops before "Finish setup".
+  const ctx = await browser.newContext(MOBILE_CONTEXT);
   const page = await ctx.newPage();
   watch(page, "mobile-onboarding");
+  await primeServiceWorker(page);
   await page.goto(`${BASE}/`, { waitUntil: "domcontentloaded" });
   await page.waitForURL("**/onboarding**", { timeout: 15000 });
-  await shot(page, "onboarding-mobile");
+  await onboardingFlow(page, MOBILE, { finish: false });
   await ctx.close();
 }
 
 async function mobile(browser) {
-  const ctx = await browser.newContext({
-    viewport: { width: 390, height: 844 },
-    isMobile: true,
-    hasTouch: true,
-    deviceScaleFactor: 3,
-  });
+  const ctx = await browser.newContext(MOBILE_CONTEXT);
   const page = await ctx.newPage();
   watch(page, "mobile");
+  await primeServiceWorker(page);
 
   // Fresh context has no session: capture the login screen, then sign in.
   await page.goto(`${BASE}/login`, { waitUntil: "domcontentloaded" });
+  await waitForTitle(page, "Smoke Manor");
   await shot(page, "login-mobile");
+  await noHOverflow(page, "mobile login");
   await loginFlow(page);
-  await page.getByRole("heading", { name: "Smoke Manor" }).waitFor({ timeout: 15000 });
-  await shot(page, "dashboard-mobile");
+  await waitForTitle(page, "Smoke Manor");
+  await page.getByTestId("dock").waitFor({ timeout: 15000 });
+  await shot(page, "home-mobile");
+  await noHOverflow(page, "mobile home");
 
   await page.goto(`${BASE}/settings`, { waitUntil: "domcontentloaded" });
-  await page.getByRole("heading", { name: "Settings" }).first().waitFor({ timeout: 15000 });
+  await page.getByRole("heading", { name: "Settings", level: 1 }).waitFor({ timeout: 15000 });
+  await page.getByTestId("dock").waitFor({ timeout: 15000 });
   await shot(page, "settings-mobile");
+  await noHOverflow(page, "mobile settings");
 
-  await page.goto(`${BASE}/modules/cloudflare`, { waitUntil: "domcontentloaded" });
-  await page.getByRole("heading", { name: "Cloudflare" }).waitFor({ timeout: 15000 });
-  await page.locator('[data-slot="badge"]', { hasText: "Coming soon" }).waitFor({ timeout: 15000 });
+  await comingSoon(page);
   await shot(page, "coming-soon-mobile");
+  await noHOverflow(page, "mobile coming soon");
+
+  // --- logout via the sidebar sheet (top bar trigger) ---
+  const trigger = page.getByTestId("topbar").getByRole("button", { name: "Toggle Sidebar" });
+  await waitForHydration(trigger);
+  await trigger.click();
+  const sheet = page.getByRole("dialog", { name: "Sidebar" });
+  await sheet.waitFor({ timeout: 10000 });
+  await sheet.getByTestId("account-menu").click();
+  await page.getByTestId("sign-out").click();
+  await page.waitForURL("**/login**", { timeout: 15000 });
+  check("mobile sign out via the sidebar sheet", true);
 
   await ctx.close();
 }
 
 // ---------------------------------------------------------------------------
-// Phase B1: projects organizer + debloat cleanup
+// Projects organizer + debloat cleanup
 // ---------------------------------------------------------------------------
-
-async function noHOverflow(page, tag) {
-  const dims = await page.evaluate(() => ({
-    sw: document.documentElement.scrollWidth,
-    iw: window.innerWidth,
-  }));
-  check(`${tag} no horizontal overflow`, dims.sw <= dims.iw + 1, `scrollWidth=${dims.sw} innerWidth=${dims.iw}`);
-}
 
 async function openMediaSheet(page, tag) {
   const card = page.locator('[data-testid^="project-card-"]').filter({ hasText: "Media" }).first();
   await card.waitFor({ timeout: 20000 });
-  await card.getByRole("button", { name: "Details" }).click();
+  const details = card.getByRole("button", { name: "Details" });
+  await waitForHydration(details);
+  await details.click();
   await page.locator('[data-testid="project-detail-sheet"]').waitFor({ timeout: 10000 });
   await noHOverflow(page, `${tag} detail sheet`);
   const openKey = new URL(page.url()).searchParams.get("open");
@@ -231,21 +356,21 @@ async function openMediaSheet(page, tag) {
   return openKey;
 }
 
-async function b1ProjectsFlow(page, tag, { editEnv }) {
-  // Dashboard tiles
+async function projectsFlow(page, tag, { editEnv }) {
+  // Home app grid
   await page.goto(`${BASE}/`, { waitUntil: "domcontentloaded" });
   await page.locator('[data-testid^="project-tile-"]').first().waitFor({ timeout: 25000 });
   const tiles = await page.locator('[data-testid^="project-tile-"]').count();
-  check(`${tag} dashboard project tiles`, tiles > 0, `${tiles} tiles`);
-  await shot(page, `dashboard-b1-${tag}`, SHOTS_B1);
-  await noHOverflow(page, `${tag} dashboard`);
+  check(`${tag} home app tiles`, tiles > 0, `${tiles} tiles`);
+  await shot(page, `home-apps-${tag}`);
+  await noHOverflow(page, `${tag} home`);
 
   // Projects grid
   await page.goto(`${BASE}/projects`, { waitUntil: "domcontentloaded" });
   await page.locator('[data-testid^="project-card-"]').first().waitFor({ timeout: 25000 });
   const cards = await page.locator('[data-testid^="project-card-"]').count();
   check(`${tag} project cards render`, cards >= 4, `${cards} cards`);
-  await shot(page, `projects-${tag}`, SHOTS_B1);
+  await shot(page, `projects-${tag}`);
   await noHOverflow(page, `${tag} projects`);
 
   // Detail sheet → Logs tab
@@ -256,19 +381,19 @@ async function b1ProjectsFlow(page, tag, { editEnv }) {
   await page.waitForTimeout(2500); // let follow-poll deliver lines
   const logsText = (await viewer.innerText().catch(() => "")).trim();
   check(`${tag} logs viewer shows content`, logsText.length > 0, `${logsText.length} chars`);
-  await shot(page, `detail-logs-${tag}`, SHOTS_B1);
+  await shot(page, `detail-logs-${tag}`);
 
   // Environment tab
   await page.getByRole("tab", { name: "Environment" }).click();
   await page.locator('[data-testid="env-save"]').waitFor({ timeout: 15000 });
-  await shot(page, `env-${tag}`, SHOTS_B1);
+  await shot(page, `env-${tag}`);
 
   if (editEnv) {
     const row = page.locator('[data-testid^="env-row-"]').first();
-    const valInput = row.locator("input").nth(1);
-    await valInput.fill("b1-smoke-4242");
+    const valInput = row.getByLabel(/^Variable \d+ value$/);
+    await valInput.fill("smoke-4242");
     await page.locator('[data-testid="env-save"]').click();
-    await page.waitForTimeout(1500);
+    await page.getByText("Environment saved").first().waitFor({ timeout: 10000 });
     // reload + reopen sheet, verify persisted
     await page.goto(`${BASE}/projects?open=${openKey}`, { waitUntil: "domcontentloaded" });
     await page.locator('[data-testid="project-detail-sheet"]').waitFor({ timeout: 10000 });
@@ -277,10 +402,9 @@ async function b1ProjectsFlow(page, tag, { editEnv }) {
     const persisted = await page
       .locator('[data-testid^="env-row-"]')
       .first()
-      .locator("input")
-      .nth(1)
+      .getByLabel(/^Variable \d+ value$/)
       .inputValue();
-    check("env edit persists after reload", persisted === "b1-smoke-4242", persisted);
+    check("env edit persists after reload", persisted === "smoke-4242", persisted);
     await page.keyboard.press("Escape");
   }
 }
@@ -293,12 +417,13 @@ async function waitBtnEnabled(loc) {
   return false;
 }
 
-async function b1GroupActions(page, tag) {
+async function groupActions(page, tag) {
   await page.goto(`${BASE}/projects`, { waitUntil: "domcontentloaded" });
   const card = page.locator('[data-testid^="project-card-"]').filter({ hasText: "Media" }).first();
   await card.waitFor({ timeout: 20000 });
   const stopBtn = card.locator('[data-testid^="project-action-stop-"]');
   const startBtn = card.locator('[data-testid^="project-action-start-"]');
+  await waitForHydration(stopBtn);
   if (!(await stopBtn.isEnabled())) {
     check(`${tag} group stop applies`, false, "stop button not enabled initially");
     return;
@@ -311,63 +436,79 @@ async function b1GroupActions(page, tag) {
   check(`${tag} group start applies`, await waitBtnEnabled(stopBtn), "stop enabled after start");
 }
 
-async function b1Debloat(page, tag) {
+async function debloat(page, tag, { v2Project } = {}) {
+  // Mobile debloat screens go to v2/ (the Playwright suite only cleans up on desktop).
+  const name = (base) => (v2Project ? [`${v2Project}-${base}`, V2] : [`${base}-${tag}`, SHOTS]);
   await page.goto(`${BASE}/debloat`, { waitUntil: "domcontentloaded" });
   await page.locator('[data-testid="debloat-total"]').waitFor({ timeout: 40000 });
-  await shot(page, `debloat-before-${tag}`, SHOTS_B1);
+  await page
+    .getByTestId("debloat-history")
+    .getByText("No cleanups yet", { exact: false })
+    .or(page.getByTestId("debloat-history-row").first())
+    .waitFor({ timeout: 20000 });
 
   // Toggle the first item's checkbox (uncheck if selected, else select it so
   // cleanup stays enabled on a second run).
   const item = page.locator('[data-testid^="debloat-item-"]').first();
   const cb = item.getByRole("checkbox").first();
   if (await cb.count()) {
+    await waitForHydration(cb);
     await cb.click();
     await page.waitForTimeout(300);
   }
-  await page.locator('[data-testid="debloat-cleanup-button"]').click();
-  await page.locator('[data-testid="debloat-confirm-button"]').click();
-  await page.waitForTimeout(4000); // cleanup + history refresh
-  await shot(page, `debloat-after-${tag}`, SHOTS_B1);
-  const histItems = await page.locator('[data-testid="debloat-history"] li').count();
+  await shot(page, ...name("debloat-before"));
+  await noHOverflow(page, `${tag} debloat`);
+
+  await page.getByTestId("debloat-cleanup-button").click();
+  const confirmBtn = page.getByTestId("debloat-confirm-button");
+  await confirmBtn.waitFor({ timeout: 10000 });
+  await page.waitForTimeout(400); // let the dialog finish animating in
+  await shot(page, ...name("debloat-confirm"));
+  await confirmBtn.click();
+  await page.getByTestId("debloat-result").waitFor({ timeout: 20000 });
+  await page.getByTestId("debloat-history-row").first().waitFor({ timeout: 15000 });
+  await page.waitForTimeout(500); // toast + rescan settle
+  await shot(page, ...name("debloat-after"));
+  await noHOverflow(page, `${tag} debloat after cleanup`);
+  const histItems = await page.getByTestId("debloat-history-row").count();
   check(`${tag} debloat cleanup + history`, histItems > 0, `${histItems} history entries`);
 }
 
-async function b1Desktop(browser) {
+async function organizerDesktop(browser) {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await ctx.newPage();
-  watch(page, "b1-desktop");
+  watch(page, "organizer-desktop");
+  await primeServiceWorker(page);
   await loginFlow(page);
-  await page.getByRole("heading", { name: "Smoke Manor" }).waitFor({ timeout: 15000 });
-  await b1ProjectsFlow(page, "desktop", { editEnv: true });
-  await b1GroupActions(page, "desktop");
-  await b1Debloat(page, "desktop");
+  await waitForTitle(page, "Smoke Manor");
+  await projectsFlow(page, "desktop", { editEnv: true });
+  await groupActions(page, "desktop");
+  await debloat(page, "desktop");
   await ctx.close();
 }
 
-async function b1Mobile(browser) {
-  const ctx = await browser.newContext({
-    viewport: { width: 390, height: 844 },
-    isMobile: true,
-    hasTouch: true,
-    deviceScaleFactor: 3,
-  });
+async function organizerMobile(browser) {
+  const ctx = await browser.newContext(MOBILE_CONTEXT);
   const page = await ctx.newPage();
-  watch(page, "b1-mobile");
+  watch(page, "organizer-mobile");
+  await primeServiceWorker(page);
   await loginFlow(page);
-  await page.getByRole("heading", { name: "Smoke Manor" }).waitFor({ timeout: 15000 });
-  await b1ProjectsFlow(page, "mobile", { editEnv: false });
-  await b1Debloat(page, "mobile");
+  await waitForTitle(page, "Smoke Manor");
+  await projectsFlow(page, "mobile", { editEnv: false });
+  await debloat(page, "mobile", { v2Project: MOBILE });
   await ctx.close();
 }
 
 const browser = await chromium.launch();
 try {
   await checkAssets();
-  await mobileOnboardingShot(browser); // before any user exists
+  await mobileOnboardingShots(browser); // before any user exists
   await desktop(browser); // performs onboarding, then logout/login
   await mobile(browser); // logs in on a fresh context
-  await b1Mobile(browser); // cleanup first so desktop still has items to clean
-  await b1Desktop(browser);
+  await organizerMobile(browser); // cleanup first so desktop still has items to clean
+  await organizerDesktop(browser);
+} catch (err) {
+  check("smoke run completed", false, err instanceof Error ? err.message.split("\n")[0] : String(err));
 } finally {
   await browser.close();
 }

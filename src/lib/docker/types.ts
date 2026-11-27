@@ -99,6 +99,7 @@ export interface ProjectRecord {
   composeProject: string | null;
   composePath: string | null;
   icon: string | null;
+  description?: string | null;
 }
 
 export interface ProjectAssignment {
@@ -116,6 +117,8 @@ export interface ProjectGroup {
   composeProject: string | null;
   composePath: string | null;
   icon: string | null;
+  /** Stored project description; null for auto/ungrouped groups or when unset. */
+  description: string | null;
   containers: ContainerSummary[];
   status: GroupStatus;
   runningCount: number;

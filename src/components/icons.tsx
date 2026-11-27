@@ -20,6 +20,7 @@ import {
   Category,
   Check as ReCheck,
   ChevronDown as ReChevronDown,
+  ChevronExpandY,
   ChevronLeft as ReChevronLeft,
   ChevronRight as ReChevronRight,
   ChevronUp as ReChevronUp,
@@ -151,6 +152,8 @@ export const ChevronDown: IconComponent = ReChevronDown;
 export const ChevronRight: IconComponent = ReChevronRight;
 export const ChevronLeft: IconComponent = ReChevronLeft;
 export const ChevronUp: IconComponent = ReChevronUp;
+/** Up/down chevrons used on menu triggers (account switcher in the sidebar footer). */
+export const ChevronsUpDown: IconComponent = ChevronExpandY;
 export const ArrowLeft: IconComponent = ReArrowLeft;
 export const Sidebar: IconComponent = ReSidebar;
 export const Command: IconComponent = ReCommand;

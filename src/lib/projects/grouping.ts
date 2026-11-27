@@ -59,7 +59,7 @@ export function groupContainers(input: GroupingInput): ProjectGroup[] {
   }
 
   const build = (
-    base: Pick<ProjectGroup, "key" | "projectId" | "name" | "kind" | "composeProject" | "composePath" | "icon">,
+    base: Pick<ProjectGroup, "key" | "projectId" | "name" | "kind" | "composeProject" | "composePath" | "icon" | "description">,
     list: ContainerSummary[],
   ): ProjectGroup => {
     const sorted = [...list].sort(byName);
@@ -93,6 +93,7 @@ export function groupContainers(input: GroupingInput): ProjectGroup[] {
         composeProject: p.composeProject,
         composePath: p.composePath,
         icon: p.icon,
+        description: p.description ?? null,
       },
       registered.get(p.id) ?? [],
     ),
@@ -102,7 +103,7 @@ export function groupContainers(input: GroupingInput): ProjectGroup[] {
     .map(([label, list]) => {
       const composePath = list.find((c) => c.composeConfigFiles)?.composeConfigFiles?.split(",")[0] ?? null;
       return build(
-        { key: `auto:${label}`, projectId: null, name: label, kind: "auto", composeProject: label, composePath, icon: null },
+        { key: `auto:${label}`, projectId: null, name: label, kind: "auto", composeProject: label, composePath, icon: null, description: null },
         list,
       );
     })
@@ -112,7 +113,7 @@ export function groupContainers(input: GroupingInput): ProjectGroup[] {
   if (ungrouped.length > 0) {
     result.push(
       build(
-        { key: "ungrouped", projectId: null, name: "Ungrouped", kind: "ungrouped", composeProject: null, composePath: null, icon: null },
+        { key: "ungrouped", projectId: null, name: "Ungrouped", kind: "ungrouped", composeProject: null, composePath: null, icon: null, description: null },
         ungrouped,
       ),
     );

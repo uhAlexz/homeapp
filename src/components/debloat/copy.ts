@@ -71,6 +71,11 @@ export function exactBytes(bytes: number): string {
   return `${bytes.toLocaleString("en-US")} bytes`;
 }
 
+/** "Jan 5, 2026, 3:04 PM" in the viewer's locale. Client-only (call after mount). */
+export function formatWhen(iso: string): string {
+  return new Date(iso).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+}
+
 export function scannedLabel(scannedAt: string, now: number): string {
   const at = new Date(scannedAt);
   if (now - at.getTime() < 60_000) return "Scanned just now";

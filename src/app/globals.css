@@ -121,8 +121,19 @@
 
   --glass: rgb(255 255 255 / 0.06);
 
+  /* Glass dock geometry (src/components/dock/dock.tsx); pages reserve room for it with these. */
+  --dock-height: 72px;
+  --dock-offset: 0.75rem;
+
   --font-sans: "Geist Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-mono: "Geist Mono Variable", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+
+@media (min-width: 48rem) {
+  :root,
+  .dark {
+    --dock-height: 74px;
+  }
 }
 
 @layer base {
