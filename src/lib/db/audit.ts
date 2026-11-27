@@ -11,10 +11,14 @@ export interface AuditInput {
   bytesReclaimed?: number | null;
 }
 
-export async function writeAudit(input: AuditInput, db: Db = getDb()): Promise<void> {
+export async function writeAudit(
+  input: AuditInput,
+  db: Db = getDb(),
+): Promise<string | null> {
+  const id = randomUUID();
   try {
     await db.insert(auditLog).values({
-      id: randomUUID(),
+      id,
       at: new Date(),
       userId: input.userId ?? null,
       action: input.action,
@@ -23,9 +27,11 @@ export async function writeAudit(input: AuditInput, db: Db = getDb()): Promise<v
         input.details === undefined ? null : JSON.stringify(input.details),
       bytesReclaimed: input.bytesReclaimed ?? null,
     });
+    return id;
   } catch (err) {
     // Auditing must never break the request that triggered it.
     console.error("audit write failed", err);
+    return null;
   }
 }
 

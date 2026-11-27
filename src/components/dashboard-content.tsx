@@ -1,3 +1,5 @@
+import { DashboardPanels } from "@/components/dashboard-panels";
+
 export function greeting(hour: number): string {
   if (hour < 12) return "Good morning";
   if (hour < 18) return "Good afternoon";
@@ -25,11 +27,7 @@ export function DashboardContent({
         <p className="max-w-xl text-base text-muted-foreground">{slogan}</p>
       </header>
 
-      <section className="rounded-xl border border-border bg-card/50 p-6">
-        <p className="text-sm text-muted-foreground">
-          Your projects, containers and cleanup tools will live here.
-        </p>
-      </section>
+      <DashboardPanels />
     </div>
   );
 }

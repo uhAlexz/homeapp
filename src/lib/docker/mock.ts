@@ -252,7 +252,7 @@ export class MockDockerClient implements DockerClient {
   private readonly dataDir: string;
 
   constructor(opts: { dataDir?: string; now?: number } = {}) {
-    this.dataDir = path.resolve(opts.dataDir ?? process.env.HOME_DATA_DIR ?? "./data");
+    this.dataDir = path.resolve(/*turbopackIgnore: true*/ opts.dataDir ?? process.env.HOME_DATA_DIR ?? "./data");
     const now = opts.now ?? Date.now();
     for (const [tag, size, sharedSize, ageDays] of IMAGE_SEEDS) {
       const id = sha(tag);

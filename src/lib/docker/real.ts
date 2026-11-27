@@ -193,7 +193,9 @@ export class RealDockerClient implements DockerClient {
   }
 
   async removeImage(id: string): Promise<void> {
-    await this.docker.getImage(id).remove();
+    // Only called from debloat cleanup, which re-scans and proves the image
+    // is unreferenced — force is needed for multi-tagged images.
+    await this.docker.getImage(id).remove({ force: true });
   }
 
   async removeVolume(name: string): Promise<void> {

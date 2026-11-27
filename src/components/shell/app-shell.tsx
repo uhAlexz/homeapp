@@ -233,7 +233,7 @@ export function AppShell({
 
       {/* Content */}
       <main className="md:pl-60">
-        <div className="mx-auto w-full max-w-[1200px] px-4 pb-28 pt-[calc(3.5rem+env(safe-area-inset-top))] sm:px-6 md:px-8 md:pb-12 md:pt-10">
+        <div className="mx-auto w-full max-w-[1200px] px-4 pb-28 pt-[calc(5rem+env(safe-area-inset-top))] sm:px-6 md:px-8 md:pb-12 md:pt-10">
           {children}
         </div>
       </main>

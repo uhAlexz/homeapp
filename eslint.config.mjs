@@ -12,6 +12,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // E2E specs are authored separately and exercised via Playwright.
+    "tests/e2e/**",
   ]),
 ]);
 

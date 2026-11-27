@@ -6,6 +6,7 @@ import {
   SetupConflictError,
 } from "@/lib/auth/onboarding";
 import { LOGO_PRESETS } from "@/lib/constants";
+import { ensureDemoSeed } from "@/lib/demo/seed";
 
 export const dynamic = "force-dynamic";
 
@@ -43,6 +44,7 @@ export async function POST(req: NextRequest) {
 
   try {
     const { token } = await completeOnboarding(parsed.data);
+    await ensureDemoSeed();
     const res = NextResponse.json({ ok: true });
     res.cookies.set(SESSION_COOKIE, token, sessionCookieOptions(req));
     return res;

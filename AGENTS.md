@@ -55,6 +55,7 @@ Aggregate status: all running → `running`; none running → `stopped`; mixed �
 - exited containers: state exited/created/dead; reclaim = SizeRw
 - build cache: entries with InUse=false; reclaim = Size
 - Cleanup re-scans server-side and only deletes the intersection of requested ids with the fresh plan; requires `confirm: true`; writes one audit_log row with totals + per-item failures.
+- Image removal always uses `force: true` — cleanup only ever targets images the fresh plan proved unreferenced, and multi-tagged images otherwise fail with "referenced in multiple repositories".
 
 ## Design system ("Night house")
 Signature: the **StatusWindow** — a small rounded-square "lit window" glyph. Running = filled with accent + soft glow,
