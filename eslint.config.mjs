@@ -12,9 +12,14 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
-    // E2E specs are authored separately and exercised via Playwright.
-    "tests/e2e/**",
   ]),
+  {
+    // Playwright fixture callbacks take a `use` parameter — not a React hook.
+    files: ["tests/e2e/**"],
+    rules: {
+      "react-hooks/rules-of-hooks": "off",
+    },
+  },
 ]);
 
 export default eslintConfig;

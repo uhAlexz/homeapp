@@ -102,7 +102,7 @@ export function ProjectSheet({
       <SheetContent
         side="right"
         data-testid="project-detail-sheet"
-        className="flex w-full flex-col gap-0 p-0 sm:max-w-[560px]"
+        className="flex w-full! flex-col gap-0 p-0 sm:max-w-[560px]"
       >
         {group ? (
           // key remounts per group so tab/log/pending state resets naturally
@@ -284,8 +284,8 @@ function SheetBody({
             </TabsTrigger>
           </TabsList>
 
-          <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
-            <TabsContent value="containers" className="mt-0 space-y-4">
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden px-5">
+            <TabsContent value="containers" className="mt-0 min-h-0 flex-1 space-y-4 overflow-y-auto py-4">
               {g.containers.length === 0 ? (
                 <p className="rounded-lg border border-dashed border-border p-4 text-sm text-muted-foreground">
                   No containers in this group yet.
@@ -330,7 +330,7 @@ function SheetBody({
               ) : null}
             </TabsContent>
 
-            <TabsContent value="logs" className="mt-0">
+            <TabsContent value="logs" className="mt-0 flex min-h-0 flex-1 flex-col overflow-hidden py-4">
               {effectiveLogContainer ? (
                 <LogsPanel
                   containers={g.containers}
@@ -344,7 +344,7 @@ function SheetBody({
               )}
             </TabsContent>
 
-            <TabsContent value="environment" className="mt-0">
+            <TabsContent value="environment" className="mt-0 min-h-0 flex-1 overflow-y-auto py-4">
               {projectId && g.kind === "compose" && g.composePath ? (
                 <EnvEditor projectId={projectId} />
               ) : (
@@ -663,8 +663,8 @@ function LogsPanel({
   const container = containers.find((c) => c.id === selected);
 
   return (
-    <div className="space-y-3">
-      <div className="flex flex-wrap items-center gap-2">
+    <div className="flex h-full min-h-0 flex-col gap-3">
+      <div className="flex shrink-0 flex-wrap items-center gap-2">
         <select
           value={selected}
           onChange={(e) => onSelect(e.target.value)}
@@ -704,7 +704,9 @@ function LogsPanel({
         </label>
       </div>
       {container ? (
-        <LogsViewer key={`${container.id}:${tail}`} containerId={container.id} tail={tail} follow={follow} />
+        <div className="min-h-0 flex-1">
+          <LogsViewer key={`${container.id}:${tail}`} containerId={container.id} tail={tail} follow={follow} />
+        </div>
       ) : null}
     </div>
   );

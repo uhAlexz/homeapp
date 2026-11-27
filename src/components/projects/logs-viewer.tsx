@@ -92,17 +92,20 @@ export function LogsViewer({
       ref={scrollRef}
       onScroll={onScroll}
       data-testid="logs-viewer"
-      className="h-80 overflow-y-auto rounded-lg border border-border bg-card font-mono text-[13px] leading-relaxed"
+      className="h-full min-h-0 overflow-y-auto rounded-lg border border-border bg-card font-mono text-[13px] leading-relaxed"
     >
-      <div className="min-w-max px-3 py-2">
+      <div className="px-3 py-2">
         {lines.map((line, i) => (
-          <div key={i} className="flex gap-3 whitespace-pre">
-            <span className="shrink-0 text-muted-foreground/60 select-none">
+          <div
+            key={i}
+            className="grid grid-cols-[4.25rem_minmax(0,1fr)] gap-x-3 py-0.5"
+          >
+            <span className="whitespace-pre text-muted-foreground/60 select-none">
               {line.ts ? line.ts.slice(11, 19) : ""}
             </span>
             <span
               className={cn(
-                "min-w-0",
+                "whitespace-pre-wrap break-words",
                 line.stream === "stderr" ? "text-status-error" : "text-[#C9D4E6]",
               )}
             >

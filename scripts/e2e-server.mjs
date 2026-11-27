@@ -1,5 +1,5 @@
 // Playwright webServer entry: wipes the e2e data dir, builds, then serves.
-import { rmSync } from "node:fs";
+import { cpSync, existsSync, rmSync } from "node:fs";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
@@ -13,7 +13,7 @@ rmSync(dataDir, { recursive: true, force: true });
 const env = {
   ...process.env,
   HOME_DEMO_MODE: "true",
-  HOME_DATA_DIR: "./data-e2e",
+  HOME_DATA_DIR: dataDir,
 };
 
 const build = spawnSync(process.execPath, [nextBin, "build"], {
@@ -25,11 +25,18 @@ if (build.status !== 0) {
   process.exit(build.status ?? 1);
 }
 
-const server = spawn(process.execPath, [nextBin, "start", "-p", "3100"], {
-  cwd: root,
-  env,
-  stdio: "inherit",
-});
+// output: "standalone" needs static assets and public/ copied next to server.js.
+const standalone = path.join(root, ".next", "standalone");
+cpSync(path.join(root, ".next", "static"), path.join(standalone, ".next", "static"), { recursive: true });
+if (existsSync(path.join(root, "public"))) {
+  cpSync(path.join(root, "public"), path.join(standalone, "public"), { recursive: true });
+}
+
+const server = spawn(
+  process.execPath,
+  [path.join(standalone, "server.js")],
+  { cwd: standalone, env: { ...env, PORT: "3100", HOSTNAME: "localhost" }, stdio: "inherit" },
+);
 
 server.on("exit", (code) => process.exit(code ?? 0));
 process.on("SIGINT", () => server.kill("SIGINT"));

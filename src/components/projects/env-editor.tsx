@@ -138,7 +138,7 @@ export function EnvEditor({ projectId }: { projectId: string }) {
       </p>
 
       <div className="overflow-hidden rounded-xl border border-border">
-        <div className="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)_auto] items-center gap-2 border-b border-border bg-card/60 px-3 py-2 text-xs text-muted-foreground">
+        <div className="hidden grid-cols-[minmax(10rem,2fr)_minmax(0,3fr)_auto] items-center gap-2 border-b border-border bg-card/60 px-3 py-2 text-xs text-muted-foreground sm:grid">
           <span>Key</span>
           <span>Value</span>
           <span className="w-16 text-right"> </span>
@@ -150,13 +150,14 @@ export function EnvEditor({ projectId }: { projectId: string }) {
             <div
               key={i}
               data-testid={`env-row-${v.key || "new"}`}
-              className="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)_auto] items-center gap-2 border-b border-border px-3 py-1.5 last:border-b-0"
+              className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 border-b border-border px-3 py-1.5 last:border-b-0 sm:grid-cols-[minmax(10rem,2fr)_minmax(0,3fr)_auto]"
             >
               <Input
                 value={v.key}
                 onChange={(e) => update(i, { key: e.target.value })}
                 placeholder="KEY"
-                className="h-9 text-xs"
+                title={v.key || undefined}
+                className="col-start-1 row-start-1 h-9 text-xs"
                 aria-label={`Variable ${i + 1} key`}
                 aria-invalid={rowErrors[i] !== undefined}
               />
@@ -165,7 +166,7 @@ export function EnvEditor({ projectId }: { projectId: string }) {
                 onChange={(e) => update(i, { value: e.target.value })}
                 placeholder="value"
                 type={revealed ? "text" : "password"}
-                className="h-9 text-xs"
+                className="col-span-2 row-start-2 h-9 text-xs sm:col-span-1 sm:col-start-2 sm:row-start-1"
                 aria-label={`Variable ${i + 1} value`}
                 autoComplete="off"
               />
@@ -179,7 +180,7 @@ export function EnvEditor({ projectId }: { projectId: string }) {
                 <Trash2 className="size-3.5" aria-hidden />
               </Button>
               {rowErrors[i] ? (
-                <p className="col-span-3 -mt-1 text-xs text-status-error">{rowErrors[i]}</p>
+                <p className="col-span-full -mt-1 text-xs text-status-error">{rowErrors[i]}</p>
               ) : null}
             </div>
           ))
