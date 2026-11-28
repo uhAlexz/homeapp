@@ -27,12 +27,9 @@ export function proxy(request: NextRequest) {
     return NextResponse.redirect(login);
   }
 
-  // Signed-in users have no business on onboarding/login (/onboarding/continue is not matched here).
-  const isAuthRoute = pathname === "/login" || pathname === "/onboarding";
-  if (isAuthRoute && hasSession) {
-    return NextResponse.redirect(new URL("/", request.url));
-  }
-
+  // Auth routes (/login, /onboarding) are deliberately not bounced on cookie
+  // presence: the pages validate the session themselves, and a stale cookie
+  // (e.g. after a data reset) would otherwise loop / ↔ /onboarding forever.
   return NextResponse.next();
 }
 
