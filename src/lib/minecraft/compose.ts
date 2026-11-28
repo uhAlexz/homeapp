@@ -42,8 +42,9 @@ function javaType(type: MinecraftServerType): string {
 
 /**
  * The compose.yaml content for a Minecraft server stack. `version` "latest" is
- * omitted so the image picks its default. The world lives in a named `data`
- * volume mounted at /data on both images.
+ * omitted so the image picks its default. The server dir is a `./data` bind
+ * mount — the managed stack dir — so the Files API and mod installs written
+ * under `<stackDir>/data` land in the container's /data directly.
  */
 export function buildMinecraftCompose(input: CreateServerInput): string {
   const edition = input.edition;
@@ -85,9 +86,7 @@ export function buildMinecraftCompose(input: CreateServerInput): string {
     lines.push("      RCON_PASSWORD: ${RCON_PASSWORD}");
   }
   lines.push("    volumes:");
-  lines.push("      - data:/data");
-  lines.push("volumes:");
-  lines.push("  data:");
+  lines.push("      - ./data:/data");
   lines.push("");
   return lines.join("\n");
 }

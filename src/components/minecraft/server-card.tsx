@@ -1,15 +1,15 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useState, type MouseEvent } from "react";
 import { toast } from "sonner";
 import {
-  ChevronDown,
   Gamepad,
   Memory,
   Restart,
   Start,
   Stop,
-  Terminal,
   User,
 } from "@/components/icons";
 import { ActionTooltip, Spinner } from "@/components/projects/parts";
@@ -17,9 +17,8 @@ import { testIdFor } from "@/components/projects/testid";
 import { StatusDot } from "@/components/status-dot";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { apiFetch } from "@/lib/api-client";
-import type { MinecraftServer, MinecraftServerStatus, Player } from "@/lib/adapters/minecraft";
+import type { MinecraftServer, MinecraftServerStatus } from "@/lib/adapters/minecraft";
 import { cn } from "@/lib/utils";
 
 type Action = "start" | "stop" | "restart";
@@ -63,9 +62,12 @@ function memoryLabel(mb: number): string {
   return `${mb} MB`;
 }
 
-interface ConsoleLine {
-  kind: "cmd" | "out" | "err" | "sys";
-  text: string;
+/** Clicks from buttons, links or portalled content must not open the server page. */
+function isCardBackgroundClick(e: MouseEvent<HTMLElement>): boolean {
+  const target = e.target;
+  if (!(target instanceof Element)) return false;
+  if (!e.currentTarget.contains(target)) return false; // portalled menu content
+  return !target.closest("button, a, input, [role=menuitem], [data-card-actions]");
 }
 
 export function MinecraftServerCard({
@@ -77,32 +79,9 @@ export function MinecraftServerCard({
 }) {
   const [pending, setPending] = useState<Action | null>(null);
   const [backingUp, setBackingUp] = useState(false);
-  const [expanded, setExpanded] = useState(false);
-  const [players, setPlayers] = useState<Player[] | null>(null);
-  const [lines, setLines] = useState<ConsoleLine[]>([
-    { kind: "sys", text: "Console ready — commands run over rcon." },
-  ]);
-  const [command, setCommand] = useState("");
-  const [sending, setSending] = useState(false);
-  const logRef = useRef<HTMLDivElement>(null);
   const busy = pending !== null;
-
-  // Players load when the console opens and refresh as the status changes.
-  useEffect(() => {
-    if (!expanded) return;
-    let cancelled = false;
-    void apiFetch<{ players: Player[] }>(`/api/minecraft/servers/${server.id}/players`).then((out) => {
-      if (!cancelled && out.ok) setPlayers(out.data.players);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [expanded, server.id, server.status, server.players.online]);
-
-  // Keep the log pinned to the bottom as lines arrive.
-  useEffect(() => {
-    logRef.current?.scrollTo({ top: logRef.current.scrollHeight });
-  }, [lines, expanded]);
+  const router = useRouter();
+  const href = `/modules/minecraft/${server.id}`;
 
   async function run(action: Action) {
     if (pending) return;
@@ -128,33 +107,14 @@ export function MinecraftServerCard({
     toast.success(`Backing up ${server.name}`);
   }
 
-  async function send() {
-    const cmd = command.trim();
-    if (!cmd || sending) return;
-    setSending(true);
-    setLines((prev) => [...prev, { kind: "cmd", text: `> ${cmd}` }]);
-    const out = await apiFetch<{ output: string }>(`/api/minecraft/servers/${server.id}/command`, {
-      json: { command: cmd },
-    });
-    setSending(false);
-    if (!out.ok) {
-      setLines((prev) => [...prev, { kind: "err", text: out.error }]);
-      return;
-    }
-    setCommand("");
-    const output = out.data.output.trimEnd();
-    setLines((prev) => [
-      ...prev,
-      ...(output ? output.split("\n").map((text) => ({ kind: "out" as const, text })) : [{ kind: "out" as const, text: "(no output)" }]),
-    ]);
-    if (cmd.toLowerCase() === "stop") onChanged();
-  }
-
   return (
     <article
       data-testid={`mc-card-${testIdFor(server.name)}`}
       aria-busy={busy || undefined}
-      className="relative flex min-w-0 flex-col rounded-xl border border-border bg-card p-4"
+      onClick={(e) => {
+        if (isCardBackgroundClick(e)) router.push(href);
+      }}
+      className="group/card relative flex min-w-0 cursor-pointer flex-col rounded-xl border border-border bg-card p-4 transition-colors duration-150 ease-[cubic-bezier(0.2,0,0,1)] hover:bg-accent/40 motion-reduce:transition-none"
     >
       <StatusDot
         status={DOT[server.status]}
@@ -175,7 +135,9 @@ export function MinecraftServerCard({
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-center gap-2">
             <h2 className="truncate text-sm font-medium text-foreground" title={server.name}>
-              {server.name}
+              <Link href={href} className="rounded-sm outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring/60">
+                {server.name}
+              </Link>
             </h2>
             <Badge variant="outline" className="shrink-0 font-normal text-muted-foreground">
               {server.edition === "bedrock" ? "Bedrock" : "Java"}
@@ -204,7 +166,11 @@ export function MinecraftServerCard({
         </div>
       </div>
 
-      <div className="mt-3 flex items-center gap-0.5 border-t border-border pt-3">
+      <div
+        data-card-actions
+        className="mt-3 flex items-center gap-0.5 border-t border-border pt-3"
+        onClick={(e) => e.stopPropagation()}
+      >
         {ACTIONS.map(({ action, label, icon: Icon }) => {
           const reason = actionDisabledReason(action, server.status);
           return (
@@ -239,99 +205,15 @@ export function MinecraftServerCard({
             Backup
           </Button>
           <Button
+            asChild
             variant="ghost"
             size="sm"
-            className="h-8 gap-1 px-2.5 text-[13px] active:scale-[0.97] max-md:h-11"
-            aria-expanded={expanded}
-            onClick={() => setExpanded((v) => !v)}
+            className="h-8 px-2.5 text-[13px] active:scale-[0.97] max-md:h-11"
           >
-            <Terminal size={14} aria-hidden />
-            Console
-            <ChevronDown
-              size={14}
-              aria-hidden
-              className={cn("transition-transform duration-150 ease-[cubic-bezier(0.2,0,0,1)] motion-reduce:transition-none", expanded && "rotate-180")}
-            />
+            <Link href={href}>Details</Link>
           </Button>
         </div>
       </div>
-
-      {expanded ? (
-        <div className="mt-3 space-y-3 border-t border-border pt-3">
-          <div
-            ref={logRef}
-            data-testid="mc-console-log"
-            className="h-40 overflow-y-auto rounded-lg border border-border bg-background p-2.5 font-mono text-xs leading-5 text-foreground"
-          >
-            {lines.map((line, i) => (
-              <div
-                key={i}
-                className={cn(
-                  "break-words whitespace-pre-wrap",
-                  line.kind === "cmd" && "text-muted-foreground",
-                  line.kind === "err" && "text-status-error",
-                  line.kind === "sys" && "text-muted-foreground italic",
-                )}
-              >
-                {line.text}
-              </div>
-            ))}
-          </div>
-          <form
-            className="flex items-center gap-2"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void send();
-            }}
-          >
-            <Input
-              data-testid="mc-console-input"
-              value={command}
-              onChange={(e) => setCommand(e.target.value)}
-              placeholder={server.edition === "bedrock" ? "Bedrock has no console" : "Type a command — try “list”"}
-              disabled={server.edition === "bedrock" || sending}
-              autoComplete="off"
-              spellCheck={false}
-              className="h-9 font-mono text-xs max-md:h-11"
-              aria-label={`Console command for ${server.name}`}
-            />
-            <Button
-              data-testid="mc-console-send"
-              type="submit"
-              variant="outline"
-              className="h-9 shrink-0 gap-1.5 max-md:h-11"
-              disabled={!command.trim() || sending || server.edition === "bedrock"}
-            >
-              {sending ? <Spinner /> : null}
-              Send
-            </Button>
-          </form>
-
-          <div>
-            <p className="text-xs font-medium text-muted-foreground">Players online</p>
-            {players === null ? (
-              <p className="mt-1 text-xs text-muted-foreground">Loading…</p>
-            ) : players.length === 0 ? (
-              <p className="mt-1 text-xs text-muted-foreground">
-                {server.status === "running" ? "No one is online right now." : "The server isn't running."}
-              </p>
-            ) : (
-              <ul className="mt-1.5 flex flex-wrap gap-1">
-                {players.map((p) => (
-                  <li
-                    key={p.uuid || p.name}
-                    title={p.op ? "Operator" : undefined}
-                    className="rounded-md border border-border bg-muted/40 px-1.5 py-0.5 font-mono text-[11px] leading-4 text-muted-foreground"
-                  >
-                    {p.name}
-                    {p.op ? " (op)" : ""}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        </div>
-      ) : null}
     </article>
   );
 }

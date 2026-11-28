@@ -1,5 +1,6 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { promises as fs } from "node:fs";
+import path from "node:path";
 import { asc, eq } from "drizzle-orm";
 import { z } from "zod";
 import type {
@@ -28,8 +29,39 @@ import { getDocker } from "@/lib/docker";
 import type { ContainerSummary, DockerClient } from "@/lib/docker/types";
 import { ServiceError } from "@/lib/errors";
 import { latestDeploymentRows } from "@/lib/projects/service";
-import { createProject, createStack } from "@/lib/stacks/service";
+import {
+  createProject,
+  createStack,
+  deleteStack,
+  managedStackDir,
+  updateStack,
+} from "@/lib/stacks/service";
 import { buildMinecraftCompose, DEFAULT_MEMORY_MB, DEFAULT_PORT, JAVA_SERVER_TYPES } from "./compose";
+import {
+  fetchModFile,
+  loadersForServerType,
+  MAX_MOD_FILE_BYTES,
+  searchModrinth,
+  type ModHit,
+  type ModKind,
+  type ModSearchResult,
+  type ModrinthDeps,
+  type ResolvedModFile,
+} from "./modrinth";
+import {
+  extractZipEntry,
+  isClientOnlyFile,
+  loaderFromDependencies,
+  parseModrinthIndex,
+  previewPackZip,
+  readZipEntries,
+  safePackPath,
+  serverTypesForLoader,
+  type MrpackIndexFile,
+  type PackFileView,
+  type PackPreview,
+  type PackSuggestion,
+} from "./mrpack";
 
 /**
  * Minecraft module service. A Minecraft server is a managed `inline` stack
@@ -61,6 +93,8 @@ export interface MinecraftDeps {
   docker?: DockerClient | null;
   runner?: ComposeRunner;
   userId?: string | null;
+  /** Modrinth plumbing (injectable fetch / demo override) for mods + pack imports. */
+  modrinth?: ModrinthDeps;
 }
 
 // ---------------------------------------------------------------------------
@@ -643,7 +677,7 @@ export async function listMinecraftPlayers(id: string, deps: MinecraftDeps = {})
   }
 }
 
-/** World backup: reuse the backups engine on the stack's volumes. */
+/** World backup: reuse the backups engine on the stack's volumes + managed files. */
 export async function backupMinecraftServer(id: string, deps: MinecraftDeps = {}): Promise<MinecraftBackup> {
   const db = deps.db ?? getDb();
   const { stack, project } = await minecraftStackOr404(id, db);
@@ -653,6 +687,359 @@ export async function backupMinecraftServer(id: string, deps: MinecraftDeps = {}
     { db, dataDir: deps.dataDir, userId: deps.userId, docker: deps.docker ?? undefined },
   );
   return { path: view.path ?? "", bytes: view.bytes ?? 0, createdAt: view.startedAt };
+}
+
+// ---------------------------------------------------------------------------
+// Rename / delete
+// ---------------------------------------------------------------------------
+
+export const renameMinecraftServerSchema = z.object({
+  name: z
+    .string()
+    .trim()
+    .min(MIN_NAME, `Names are at least ${MIN_NAME} characters.`)
+    .max(MAX_NAME, `Names are at most ${MAX_NAME} characters.`),
+});
+
+export async function renameMinecraftServer(id: string, name: string, deps: MinecraftDeps = {}): Promise<MinecraftServer> {
+  const db = deps.db ?? getDb();
+  const trimmed = name.trim();
+  if (trimmed.length < MIN_NAME || trimmed.length > MAX_NAME || !NAME_RE.test(trimmed)) {
+    throw new ServiceError(400, "Server names are 3–32 letters, numbers, spaces, dashes or underscores — starting and ending with a letter or number.", {
+      code: "invalid_name",
+      field: "name",
+    });
+  }
+  const { stack } = await minecraftStackOr404(id, db);
+  await updateStack(stack.id, { name: trimmed }, { db, userId: deps.userId });
+  return getMinecraftServer(id, deps);
+}
+
+/** Remove the server's stack (containers optional); managed files are deleted with it. */
+export async function deleteMinecraftServer(
+  id: string,
+  opts: { down?: boolean; removeVolumes?: boolean },
+  deps: MinecraftDeps = {},
+): Promise<{ removedFiles: boolean }> {
+  const db = deps.db ?? getDb();
+  const { stack } = await minecraftStackOr404(id, db);
+  return deleteStack(stack.id, opts, {
+    db,
+    dataDir: deps.dataDir,
+    docker: deps.docker,
+    runner: deps.runner,
+    userId: deps.userId,
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Server files — everything lives under <stackDir>/data (./data bind mount)
+// ---------------------------------------------------------------------------
+
+/** `<dataDir>/projects/<project-slug>/<stack-slug>/data` — the container's /data. */
+export function serverDataDir(stack: Stack, project: Pick<Project, "slug">, root?: string): string {
+  return path.join(managedStackDir(project.slug, stack.slug, root), "data");
+}
+
+function isInside(child: string, parent: string): boolean {
+  const rel = path.relative(path.resolve(parent), path.resolve(child));
+  return !!rel && !rel.startsWith("..") && !path.isAbsolute(rel);
+}
+
+/** Resolve a data-dir-relative path; throws when it escapes the server dir. */
+export function resolveServerDataPath(dir: string, rel: string): string {
+  const cleaned = safePackPath(rel);
+  if (!cleaned) {
+    throw new ServiceError(400, `"${rel}" isn't a path inside the server's data folder.`, {
+      code: "invalid_path",
+      field: "path",
+    });
+  }
+  const abs = path.resolve(dir, cleaned);
+  if (!isInside(abs, dir)) {
+    throw new ServiceError(400, `"${rel}" isn't a path inside the server's data folder.`, {
+      code: "invalid_path",
+      field: "path",
+    });
+  }
+  return abs;
+}
+
+/** Write a file under the server's data dir (creates parents). Returns the data-relative path. */
+async function writeServerFile(stack: Stack, project: Project, rel: string, data: Buffer, deps: MinecraftDeps): Promise<string> {
+  const dir = serverDataDir(stack, project, deps.dataDir);
+  const abs = resolveServerDataPath(dir, rel);
+  await fs.mkdir(path.dirname(abs), { recursive: true });
+  await fs.writeFile(abs, data);
+  return path.relative(dir, abs).split(path.sep).join("/");
+}
+
+// ---------------------------------------------------------------------------
+// Mods — Modrinth search + install into data/mods or data/plugins
+// ---------------------------------------------------------------------------
+
+export type { ModHit, ModSearchResult, PackFileView, PackPreview, PackSuggestion, ResolvedModFile };
+export type { MrpackIndexFile };
+
+export const installModSchema = z.object({
+  projectId: z.string().trim().min(1, "Pick a project.").max(200),
+});
+
+/** Where this server type keeps its add-ons; null when it can't run any. */
+function modDirFor(spec: ServerSpec): { kind: ModKind; dir: "mods" | "plugins" } | null {
+  if (spec.edition === "bedrock" || spec.type === "vanilla" || spec.type === "bedrock") return null;
+  return spec.type === "paper" || spec.type === "purpur" ? { kind: "plugin", dir: "plugins" } : { kind: "mod", dir: "mods" };
+}
+
+function modsUnsupportedError(spec: ServerSpec): ServiceError {
+  return spec.edition === "bedrock"
+    ? new ServiceError(400, "Bedrock servers can't install Modrinth mods or plugins.", {
+        code: "unsupported_type",
+        hint: "Mods are a Java-edition feature.",
+      })
+    : new ServiceError(400, "Vanilla servers can't run mods or plugins.", {
+        code: "unsupported_type",
+        hint: "Recreate the server as Paper, Purpur, Fabric or Forge to use mods.",
+      });
+}
+
+export async function searchServerMods(
+  id: string,
+  query: string,
+  opts: { limit?: number; offset?: number } = {},
+  deps: MinecraftDeps = {},
+): Promise<ModSearchResult> {
+  const db = deps.db ?? getDb();
+  const { stack } = await minecraftStackOr404(id, db);
+  const spec = await specFor(stack);
+  const cfg = modDirFor(spec);
+  if (!cfg) throw modsUnsupportedError(spec);
+  return searchModrinth(
+    {
+      query,
+      kind: cfg.kind,
+      loaders: loadersForServerType(spec.type)?.loaders,
+      gameVersion: spec.version !== "latest" ? spec.version : undefined,
+      limit: opts.limit ?? 20,
+      offset: opts.offset ?? 0,
+    },
+    deps.modrinth,
+  );
+}
+
+/** Install a Modrinth project's newest compatible file into mods/ or plugins/. */
+export async function installServerMod(id: string, projectId: string, deps: MinecraftDeps = {}) {
+  const db = deps.db ?? getDb();
+  const { stack, project } = await minecraftStackOr404(id, db);
+  const spec = await specFor(stack);
+  const cfg = modDirFor(spec);
+  if (!cfg) throw modsUnsupportedError(spec);
+  const file = await fetchModFile(
+    projectId,
+    {
+      kind: cfg.kind,
+      loaders: loadersForServerType(spec.type)!.loaders,
+      gameVersion: spec.version !== "latest" ? spec.version : undefined,
+    },
+    deps.modrinth,
+  );
+  const fileName = path.basename(file.fileName.replace(/\\/g, "/"));
+  const rel = `${cfg.dir}/${fileName}`;
+  await writeServerFile(stack, project, rel, file.data, deps);
+  await writeAudit(
+    {
+      userId: deps.userId ?? null,
+      action: "minecraft.mod.install",
+      target: stack.name,
+      details: { stackId: stack.id, projectId: file.projectId, title: file.title, version: file.versionName, path: rel },
+    },
+    db,
+  );
+  return {
+    installed: {
+      projectId: file.projectId,
+      slug: file.slug,
+      title: file.title,
+      versionId: file.versionId,
+      versionName: file.versionName,
+      fileName,
+      bytes: file.bytes,
+      path: rel,
+      kind: cfg.kind,
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Pack import — .mrpack (Modrinth) and Prism/MMC exports
+// ---------------------------------------------------------------------------
+
+/** Pack upload cap (mrpacks carry override files inline). */
+export const MAX_PACK_BYTES = 300 * 1024 * 1024;
+
+/** Inspect an uploaded pack zip without installing anything. */
+export function previewMinecraftPack(buf: Buffer): PackPreview {
+  if (buf.length === 0) {
+    throw new ServiceError(400, "The upload is empty.", { code: "empty_pack" });
+  }
+  return previewPackZip(buf);
+}
+
+export interface PackImportResult {
+  kind: "mrpack" | "mmc";
+  /** False for MMC exports — they only produce a new-server suggestion. */
+  imported: boolean;
+  installed: number;
+  skipped: { path: string; reason: string }[];
+  failed: { path: string; reason: string }[];
+  suggested?: PackPreview["suggested"];
+}
+
+async function downloadPackFile(
+  url: string,
+  deps: MinecraftDeps,
+): Promise<Buffer> {
+  const fetcher = deps.modrinth?.fetch ?? fetch;
+  let res: Response;
+  try {
+    res = await fetcher(url, { signal: AbortSignal.timeout(deps.modrinth?.timeoutMs ?? 120_000) });
+  } catch (err) {
+    throw new ServiceError(502, `Couldn't download the file: ${err instanceof Error ? err.message : String(err)}`, {
+      code: "download_failed",
+    });
+  }
+  if (!res.ok) {
+    throw new ServiceError(502, `The download server answered ${res.status}.`, { code: "download_failed" });
+  }
+  const data = Buffer.from(await res.arrayBuffer());
+  if (data.length > MAX_MOD_FILE_BYTES) {
+    throw new ServiceError(400, "The file is too large to install.", { code: "file_too_large" });
+  }
+  return data;
+}
+
+/**
+ * Import a pack onto an existing server. `.mrpack` files install every
+ * server-usable index entry (downloaded + checksum-verified) and the zip's
+ * `overrides/` under `data/`; client-only entries are reported as skipped.
+ * MMC/Prism exports can't be applied to an existing server — the result
+ * carries `suggested` (type/version) for a create-new-server flow instead.
+ */
+export async function importMinecraftPack(id: string, buf: Buffer, deps: MinecraftDeps = {}): Promise<PackImportResult> {
+  const db = deps.db ?? getDb();
+  const { stack, project } = await minecraftStackOr404(id, db);
+  const spec = await specFor(stack);
+  if (spec.edition === "bedrock") {
+    throw new ServiceError(400, "Modpacks are a Java-edition feature — this is a Bedrock server.", {
+      code: "bedrock_pack",
+    });
+  }
+  const preview = previewMinecraftPack(buf);
+  if (preview.kind === "mmc") {
+    return { kind: "mmc", imported: false, installed: 0, skipped: [], failed: [], suggested: preview.suggested };
+  }
+
+  // Loader check: a Fabric pack can't run on Paper/Purpur/Vanilla and vice versa.
+  const entries = readZipEntries(buf);
+  const indexEntry = entries.find((e) => !e.dir && e.name === "modrinth.index.json")!;
+  const index = parseModrinthIndex(JSON.parse(extractZipEntry(buf, indexEntry).toString("utf8")));
+  const suggested = loaderFromDependencies(index.dependencies);
+  if (suggested && !serverTypesForLoader(suggested.loader).includes(spec.type)) {
+    throw new ServiceError(400, `This pack is built for ${suggested.loader.replace(/-/g, " ")} servers — ${stack.name} is a ${spec.type} server.`, {
+      code: "loader_mismatch",
+      hint: `Create a new ${suggested.type} server (Minecraft ${suggested.version}) for this pack instead.`,
+    });
+  }
+
+  const result: PackImportResult = {
+    kind: "mrpack",
+    imported: true,
+    installed: 0,
+    skipped: [],
+    failed: [],
+    ...(suggested ? { suggested } : {}),
+  };
+
+  // Packed overrides land under data/ verbatim.
+  for (const e of entries) {
+    if (e.dir || e.name === "modrinth.index.json") continue;
+    if (e.name.startsWith("client-overrides/")) {
+      const rel = safePackPath(e.name.slice("client-overrides/".length));
+      if (rel) result.skipped.push({ path: rel, reason: "client-side only" });
+      continue;
+    }
+    if (!e.name.startsWith("overrides/")) continue;
+    const rel = safePackPath(e.name.slice("overrides/".length));
+    if (!rel) continue;
+    try {
+      await writeServerFile(stack, project, rel, extractZipEntry(buf, e), deps);
+      result.installed += 1;
+    } catch (err) {
+      result.failed.push({ path: rel, reason: err instanceof Error ? err.message : "Write failed." });
+    }
+  }
+
+  // Index files are downloaded (first working URL wins) and checksum-verified.
+  for (const f of index.files) {
+    if (isClientOnlyFile(f)) {
+      result.skipped.push({ path: f.path, reason: "client-side only" });
+      continue;
+    }
+    if (f.downloads.length === 0) {
+      result.failed.push({ path: f.path, reason: "The index lists no download URL." });
+      continue;
+    }
+    if (f.bytes !== undefined && f.bytes > MAX_MOD_FILE_BYTES) {
+      result.failed.push({ path: f.path, reason: "The file is too large to install." });
+      continue;
+    }
+    let data: Buffer | null = null;
+    let lastError = "The download failed.";
+    for (const url of f.downloads) {
+      try {
+        const candidate = await downloadPackFile(url, deps);
+        if (f.sha512 && createHash("sha512").update(candidate).digest("hex") !== f.sha512) {
+          lastError = "Checksum mismatch.";
+          continue;
+        }
+        if (!f.sha512 && f.sha1 && createHash("sha1").update(candidate).digest("hex") !== f.sha1) {
+          lastError = "Checksum mismatch.";
+          continue;
+        }
+        data = candidate;
+        break;
+      } catch (err) {
+        lastError = err instanceof Error ? err.message : "The download failed.";
+      }
+    }
+    if (data === null) {
+      result.failed.push({ path: f.path, reason: lastError });
+      continue;
+    }
+    try {
+      await writeServerFile(stack, project, f.path, data, deps);
+      result.installed += 1;
+    } catch (err) {
+      result.failed.push({ path: f.path, reason: err instanceof Error ? err.message : "Write failed." });
+    }
+  }
+
+  await writeAudit(
+    {
+      userId: deps.userId ?? null,
+      action: "minecraft.pack.import",
+      target: stack.name,
+      details: {
+        stackId: stack.id,
+        pack: index.name,
+        installed: result.installed,
+        skipped: result.skipped.length,
+        failed: result.failed.length,
+      },
+    },
+    db,
+  );
+  return result;
 }
 
 function safeDocker(): DockerClient | null {
