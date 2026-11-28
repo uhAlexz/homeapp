@@ -10,6 +10,9 @@ description: Install Home on your Docker host in about two minutes.
 - Access to `/var/run/docker.sock` — Home manages containers, so it needs
   the socket
 - ~1 GB free disk for the image plus your data directory
+- A free port — 3000 by default; the installer auto-picks 3001+ when 3000
+  is taken (Dokploy users: that's the common collision), or set
+  `HOME_PORT` yourself
 
 <Steps>
   <Step title="Run the install script">

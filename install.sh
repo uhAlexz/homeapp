@@ -33,6 +33,18 @@ ok "Docker $(docker version --format '{{.Server.Version}}' 2>/dev/null || echo f
 
 [ -S /var/run/docker.sock ] || die "/var/run/docker.sock not found — Home needs the Docker socket."
 
+# ── Port ───────────────────────────────────────────────────────────────────
+# Probe before the build so a busy port fails in seconds, not after minutes.
+port_in_use() { (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null && { exec 3>&- 3<&-; return 0; } || return 1; }
+
+if [ -n "${HOME_PORT:-}" ]; then
+  port_in_use "$PORT" && die "Port $PORT is already in use. Pick another: HOME_PORT=3101 … | bash"
+else
+  while port_in_use "$PORT" && [ "$PORT" -lt 3020 ]; do PORT=$((PORT+1)); done
+  port_in_use "$PORT" && die "Ports 3000–3020 are all busy. Set HOME_PORT to a free port and rerun."
+  [ "$PORT" != "3000" ] && say "Port 3000 is busy — using $PORT instead"
+fi
+
 # ── Source ───────────────────────────────────────────────────────────────────
 if [ -n "$IMAGE" ]; then
   ok "Using prebuilt image: $IMAGE"
