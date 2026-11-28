@@ -53,7 +53,7 @@ describe("deploy engine", () => {
   it("runs validate → pull → up for managed stacks and logs with timestamps", async () => {
     const stack = await inlineStack("web");
     expect(defaultSteps(stack, "deploy").map((s) => s.name)).toEqual(["Validate compose file", "Pull images", "Start containers"]);
-    expect(defaultSteps({ managed: false }, "deploy").map((s) => s.name)).toEqual(["Start containers"]);
+    expect(defaultSteps({ managed: false, source: "local" }, "deploy").map((s) => s.name)).toEqual(["Start containers"]);
 
     const queued = await enqueueDeployment({ stackId: stack.id, trigger: "create" }, deps());
     expect(queued.status).toBe("queued");

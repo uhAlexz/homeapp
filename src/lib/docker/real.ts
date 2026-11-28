@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import Docker from "dockerode";
 import type {
   ContainerHealth,
@@ -9,7 +10,13 @@ import type {
   ContainerSummary,
   DiskUsage,
   DockerClient,
+  EphemeralRunResult,
+  EphemeralRunSpec,
+  ExecResult,
   LogLine,
+  NetworkSummary,
+  SystemContainerResult,
+  SystemContainerSpec,
 } from "./types";
 
 const TS_RE = /^(\d{4}-\d{2}-\d{2}T[0-9:.]+(?:Z|[+-]\d{2}:\d{2}))\s?(.*)$/;
@@ -283,6 +290,177 @@ export class RealDockerClient implements DockerClient {
       );
     });
     return { reclaimedBytes: Number(res?.SpaceReclaimed ?? 0) };
+  }
+
+  // -------------------------------------------------------------------------
+  // Domains (system containers + networks)
+  // -------------------------------------------------------------------------
+
+  private async pullImage(image: string): Promise<void> {
+    const stream = await this.docker.pull(image);
+    await new Promise<void>((resolve, reject) => {
+      this.docker.modem.followProgress(stream, (err: unknown) => (err ? reject(err) : resolve()), () => undefined);
+    });
+  }
+
+  private async hasImage(image: string): Promise<boolean> {
+    try {
+      await this.docker.getImage(image).inspect();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private async ensureImage(image: string): Promise<void> {
+    if (!(await this.hasImage(image))) await this.pullImage(image);
+  }
+
+  async ensureSystemContainer(spec: SystemContainerSpec): Promise<SystemContainerResult> {
+    const hash = createHash("sha256")
+      .update(JSON.stringify({ image: spec.image, cmd: spec.cmd, env: spec.env ?? {}, labels: spec.labels }))
+      .digest("hex")
+      .slice(0, 16);
+    const labels = { ...spec.labels, "home.spec-hash": hash, "home.system": "true" };
+    const list = await this.docker.listContainers({ all: true });
+    const found = list.find((c: any) => (c.Names ?? []).some((n: string) => n === `/${spec.name}` || n === spec.name));
+    const spawn = async () => {
+      await this.ensureImage(spec.image);
+      const container = await this.docker.createContainer({
+        name: spec.name,
+        Image: spec.image,
+        Cmd: spec.cmd,
+        Env: Object.entries(spec.env ?? {}).map(([k, v]) => `${k}=${v}`),
+        Labels: labels,
+        HostConfig: { RestartPolicy: { Name: spec.restartPolicy ?? "unless-stopped" } },
+      });
+      await container.start();
+      return container.id as string;
+    };
+    if (!found) {
+      const id = await spawn();
+      return { id, created: true, started: true };
+    }
+    const info: any = await this.docker.getContainer(found.Id).inspect();
+    const cur = info?.Config?.Labels?.["home.spec-hash"];
+    if (cur === hash) {
+      const running = info?.State?.Running === true;
+      if (!running) await this.docker.getContainer(found.Id).start();
+      return { id: found.Id as string, created: false, started: !running };
+    }
+    const c = this.docker.getContainer(found.Id);
+    if (info?.State?.Running === true) await c.stop().catch(() => undefined);
+    await c.remove({ force: true });
+    const id = await spawn();
+    return { id, created: true, started: true };
+  }
+
+  async listNetworks(): Promise<NetworkSummary[]> {
+    const list = await this.docker.listNetworks();
+    return (list as any[]).map((n) => ({
+      id: String(n.Id ?? ""),
+      name: String(n.Name ?? ""),
+      driver: String(n.Driver ?? ""),
+      labels: (n.Labels ?? {}) as Record<string, string>,
+    }));
+  }
+
+  async connectNetwork(network: string, container: string): Promise<void> {
+    try {
+      await this.docker.getNetwork(network).connect({ Container: container });
+    } catch (err: any) {
+      const msg = String(err?.message ?? err);
+      if (/already exists|already connected/i.test(msg)) return;
+      throw err;
+    }
+  }
+
+  async disconnectNetwork(network: string, container: string): Promise<void> {
+    try {
+      await this.docker.getNetwork(network).disconnect({ Container: container, Force: true });
+    } catch (err: any) {
+      const status = err?.statusCode;
+      const msg = String(err?.message ?? err);
+      if (status === 403 || status === 404 || /not connected|does not exist|no such/i.test(msg)) return;
+      throw err;
+    }
+  }
+
+  async containerNetworks(id: string): Promise<string[]> {
+    const info: any = await this.docker.getContainer(id).inspect();
+    return Object.keys(info?.NetworkSettings?.Networks ?? {}).sort();
+  }
+
+  // -------------------------------------------------------------------------
+  // Backups (ephemeral helpers + exec)
+  // -------------------------------------------------------------------------
+
+  async runEphemeral(spec: EphemeralRunSpec): Promise<EphemeralRunResult> {
+    await this.ensureImage(spec.image);
+    const container = await this.docker.createContainer({
+      Image: spec.image,
+      Cmd: spec.cmd,
+      Env: Object.entries(spec.env ?? {}).map(([k, v]) => `${k}=${v}`),
+      Labels: { "home.ephemeral": "true" },
+      HostConfig: {
+        AutoRemove: false,
+        Mounts: (spec.mounts ?? []).map((m) => ({
+          Type: m.type,
+          Source: m.source,
+          Target: m.target,
+          ReadOnly: m.readOnly === true,
+        })),
+      },
+    });
+    const timeoutMs = spec.timeoutMs ?? 5 * 60_000;
+    let timedOut = false;
+    const killer = setTimeout(() => {
+      timedOut = true;
+      void container.kill().catch(() => undefined);
+    }, timeoutMs);
+    try {
+      await container.start();
+      const res: any = await container.wait();
+      const buf: any = await container.logs({ stdout: true, stderr: true, follow: false });
+      const data = Buffer.isBuffer(buf) ? buf : Buffer.from(String(buf));
+      const output = demuxDockerLogs(data, false)
+        .map((l) => l.text)
+        .join("\n")
+        .slice(-128 * 1024);
+      return { exitCode: timedOut ? 124 : Number(res?.StatusCode ?? 0), output };
+    } finally {
+      clearTimeout(killer);
+      await container.remove({ force: true, v: true }).catch(() => undefined);
+    }
+  }
+
+  async execInContainer(id: string, cmd: string[], opts: { timeoutMs?: number } = {}): Promise<ExecResult> {
+    const container = this.docker.getContainer(id);
+    const exec = await container.exec({ Cmd: cmd, AttachStdout: true, AttachStderr: true });
+    const stream: any = await exec.start({ Detach: false });
+    const timeoutMs = opts.timeoutMs ?? 60_000;
+    const out = await new Promise<Buffer>((resolve, reject) => {
+      const chunks: Buffer[] = [];
+      const timer = setTimeout(() => {
+        stream.destroy?.();
+        reject(Object.assign(new Error("exec timed out"), { code: "ETIMEDOUT" }));
+      }, timeoutMs);
+      stream.on("data", (c: Buffer) => chunks.push(c));
+      stream.on("end", () => {
+        clearTimeout(timer);
+        resolve(Buffer.concat(chunks));
+      });
+      stream.on("error", (e: unknown) => {
+        clearTimeout(timer);
+        reject(e);
+      });
+    });
+    const info: any = await exec.inspect();
+    const output = demuxDockerLogs(out, false)
+      .map((l) => l.text)
+      .join("\n")
+      .slice(-64 * 1024);
+    return { exitCode: Number(info?.ExitCode ?? 0), output };
   }
 }
 /* eslint-enable @typescript-eslint/no-explicit-any */

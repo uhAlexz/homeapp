@@ -97,6 +97,8 @@ export interface StackGitConfig {
   pollIntervalMin: number | null;
   webhookSecretEnc: string | null;
   lastCommitSha: string | null;
+  /** ISO timestamp of the last remote-head check (poller / manual check). */
+  lastCheckedAt?: string | null;
 }
 
 export const stacks = sqliteTable(

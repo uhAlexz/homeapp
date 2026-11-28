@@ -246,3 +246,94 @@ export interface CleanupResult {
   reclaimedBytes: number;
   failed: number;
 }
+
+// ---------------------------------------------------------------------------
+// Domains (system containers + networks for Cloudflare Tunnel)
+// Declaration-merged into DockerClient so this section stays append-only.
+// ---------------------------------------------------------------------------
+
+/** A Home-owned helper container (e.g. `home-cloudflared`). */
+export interface SystemContainerSpec {
+  name: string;
+  image: string;
+  cmd: string[];
+  env?: Record<string, string>;
+  labels: Record<string, string>;
+  /** Default "unless-stopped". */
+  restartPolicy?: "no" | "always" | "unless-stopped";
+}
+
+export interface SystemContainerResult {
+  id: string;
+  /** Created (or re-created because the spec changed) by this call. */
+  created: boolean;
+  /** Started by this call (it was stopped or new). */
+  started: boolean;
+}
+
+export interface NetworkSummary {
+  id: string;
+  name: string;
+  driver: string;
+  labels: Record<string, string>;
+}
+
+export interface DockerClient {
+  /**
+   * Create-or-update a system container: re-created when image/cmd/env/labels
+   * changed (tracked by a `home.spec-hash` label), started when stopped, image
+   * pulled when missing.
+   */
+  ensureSystemContainer(spec: SystemContainerSpec): Promise<SystemContainerResult>;
+  listNetworks(): Promise<NetworkSummary[]>;
+  /** Idempotent: already connected is not an error. Throws when the network doesn't exist. */
+  connectNetwork(network: string, container: string): Promise<void>;
+  /** Idempotent: not connected / network gone is not an error. */
+  disconnectNetwork(network: string, container: string): Promise<void>;
+  /** Network names the container is attached to. Throws when the container is gone. */
+  containerNetworks(id: string): Promise<string[]>;
+}
+
+// ---------------------------------------------------------------------------
+// Backups (ephemeral helper containers + exec for command schedules)
+// Declaration-merged into DockerClient so this section stays append-only.
+// ---------------------------------------------------------------------------
+
+export interface EphemeralMount {
+  /** Volume name or absolute host path. */
+  source: string;
+  target: string;
+  type: "volume" | "bind";
+  readOnly?: boolean;
+}
+
+export interface EphemeralRunSpec {
+  image: string;
+  cmd: string[];
+  mounts?: EphemeralMount[];
+  env?: Record<string, string>;
+  /** Milliseconds before the container is killed; default 5 minutes. */
+  timeoutMs?: number;
+}
+
+export interface EphemeralRunResult {
+  exitCode: number;
+  /** Combined stdout+stderr (bounded). */
+  output: string;
+}
+
+export interface ExecResult {
+  exitCode: number;
+  /** Combined stdout+stderr (bounded). */
+  output: string;
+}
+
+export interface DockerClient {
+  /**
+   * `docker run --rm`: pull the image when missing, create, start, wait,
+   * collect combined logs, remove. exitCode 124 marks a timeout kill.
+   */
+  runEphemeral(spec: EphemeralRunSpec): Promise<EphemeralRunResult>;
+  /** `docker exec` in a running container; bounded combined output. */
+  execInContainer(id: string, cmd: string[], opts?: { timeoutMs?: number }): Promise<ExecResult>;
+}

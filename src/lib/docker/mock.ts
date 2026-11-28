@@ -13,8 +13,14 @@ import type {
   ContainerSummary,
   DiskUsage,
   DockerClient,
+  EphemeralRunResult,
+  EphemeralRunSpec,
+  ExecResult,
   ImageInfo,
   LogLine,
+  NetworkSummary,
+  SystemContainerResult,
+  SystemContainerSpec,
   VolumeInfo,
 } from "./types";
 
@@ -43,6 +49,8 @@ interface MockContainer {
   /** Set for containers created by the mock compose runner. */
   configFiles?: string;
   ports?: ContainerPort[];
+  /** Extra labels (system containers like home-cloudflared). */
+  extraLabels?: Record<string, string>;
 }
 
 /** Service definition handed to `upsertComposeProject` by the mock compose runner. */
@@ -391,6 +399,7 @@ export class MockDockerClient implements DockerClient {
       labels["com.docker.compose.project.config_files"] = configFiles;
       labels["com.docker.compose.project.working_dir"] = path.dirname(configFiles.split(",")[0]);
     }
+    if (c.extraLabels) Object.assign(labels, c.extraLabels);
     return {
       id: c.id,
       name: c.name,
@@ -756,6 +765,130 @@ export class MockDockerClient implements DockerClient {
       this.buildCache.delete(id);
     }
     return { reclaimedBytes };
+  }
+
+  // -------------------------------------------------------------------------
+  // Domains (system containers + networks)
+  // -------------------------------------------------------------------------
+
+  private networkAttachments = new Map<string, Set<string>>();
+
+  /** Networks a compose container joins by default (`<project>_default`). */
+  private defaultNetworks(c: MockContainer): Set<string> {
+    const n = this.networkAttachments.get(c.id);
+    if (n && n.size > 0) return n;
+    return new Set(c.project ? [`${c.project}_default`] : ["bridge"]);
+  }
+
+  async ensureSystemContainer(spec: SystemContainerSpec): Promise<SystemContainerResult> {
+    const hash = createHash("sha256").update(JSON.stringify({ image: spec.image, cmd: spec.cmd, env: spec.env ?? {}, labels: spec.labels })).digest("hex").slice(0, 16);
+    const labels = { ...spec.labels, "home.spec-hash": hash, "home.system": "true" };
+    const existing = [...this.containers.values()].find((c) => c.name === spec.name);
+    const create = () => {
+      this.ensureImage(spec.image);
+      const id = `c-sys-${createHash("sha256").update(`${spec.name}/${Date.now()}`).digest("hex").slice(0, 10)}`;
+      this.containers.set(id, {
+        id,
+        name: spec.name,
+        image: spec.image,
+        state: "running",
+        exitCode: 0,
+        hasHealthcheck: false,
+        changedAt: Date.now(),
+        createdAt: Date.now(),
+        sizeRw: 2 * MB,
+        volumes: [],
+        cpu: 0.1,
+        mem: 16 * 1024 * 1024,
+        extraLabels: labels,
+      });
+      this.networkAttachments.set(id, new Set(["bridge"]));
+      return id;
+    };
+    if (existing) {
+      const cur = existing.extraLabels?.["home.spec-hash"];
+      if (cur === hash) {
+        const started = existing.state !== "running";
+        if (started) {
+          existing.state = "running";
+          existing.changedAt = Date.now();
+        }
+        return { id: existing.id, created: false, started };
+      }
+      this.containers.delete(existing.id);
+      const id = create();
+      return { id, created: true, started: true };
+    }
+    const id = create();
+    return { id, created: true, started: true };
+  }
+
+  async listNetworks(): Promise<NetworkSummary[]> {
+    const out: NetworkSummary[] = [
+      { id: "net-bridge", name: "bridge", driver: "bridge", labels: {} },
+      { id: "net-host", name: "host", driver: "host", labels: {} },
+      { id: "net-none", name: "none", driver: "null", labels: {} },
+    ];
+    const seen = new Set(out.map((n) => n.name));
+    const projects = new Set([...this.containers.values()].map((c) => c.project).filter((p): p is string => !!p));
+    for (const p of [...projects].sort()) {
+      const name = `${p}_default`;
+      if (seen.has(name)) continue;
+      seen.add(name);
+      out.push({ id: `net-${name}`, name, driver: "bridge", labels: { "com.docker.compose.project": p } });
+    }
+    return out;
+  }
+
+  async connectNetwork(network: string, container: string): Promise<void> {
+    const nets = await this.listNetworks();
+    const net = nets.find((n) => n.name === network || n.id === network);
+    if (!net) throw new Error(`Error response from daemon: network ${network} not found`);
+    const c = this.get(container);
+    const set = this.networkAttachments.get(c.id) ?? this.defaultNetworks(c);
+    set.add(net.name);
+    this.networkAttachments.set(c.id, set);
+  }
+
+  async disconnectNetwork(network: string, container: string): Promise<void> {
+    const nets = await this.listNetworks();
+    const net = nets.find((n) => n.name === network || n.id === network);
+    if (!net) return; // network gone: goal state reached
+    const c = this.containers.get(container) ?? [...this.containers.values()].find((x) => x.name === container);
+    if (!c) return;
+    this.networkAttachments.get(c.id)?.delete(net.name);
+  }
+
+  async containerNetworks(id: string): Promise<string[]> {
+    const c = this.get(id);
+    return [...this.defaultNetworks(c)].sort();
+  }
+
+  // -------------------------------------------------------------------------
+  // Backups (ephemeral helpers + exec)
+  // -------------------------------------------------------------------------
+
+  async runEphemeral(spec: EphemeralRunSpec): Promise<EphemeralRunResult> {
+    const had = this.hasImage(spec.image);
+    this.ensureImage(spec.image);
+    const lines = [
+      ...(had ? [] : [`Unable to find image '${spec.image}' locally`, `Status: Downloaded newer image for ${spec.image}`]),
+      `running: ${spec.cmd.join(" ")}`,
+    ];
+    if (spec.cmd.join(" ").includes("HOME_EPH_FAIL")) {
+      lines.push("helper failed");
+      return { exitCode: 1, output: lines.join("\n") };
+    }
+    return { exitCode: 0, output: lines.join("\n") };
+  }
+
+  async execInContainer(id: string, cmd: string[], _opts: { timeoutMs?: number } = {}): Promise<ExecResult> {
+    const c = this.get(id);
+    if (c.state !== "running") {
+      throw new Error(`Error response from daemon: container ${c.id} is not running`);
+    }
+    if (cmd.join(" ").includes("HOME_EXEC_FAIL")) return { exitCode: 1, output: "command failed\n" };
+    return { exitCode: 0, output: `ran \`${cmd.join(" ")}\` in ${c.name}\n` };
   }
 }
 
