@@ -780,7 +780,7 @@ async function executeRestore(backup: Backup, stack: Stack, project: Project, mo
       setRestoreProgress(id, "Restored (demo)");
     } else {
       const abs = resolveArchivePath(c.dir, backup.path);
-      if (!abs || !(await fs.stat(abs).then((s) => s.isFile()).catch(() => false))) {
+      if (!abs || !(await fs.stat(/*turbopackIgnore: true*/ abs).then((s) => s.isFile()).catch(() => false))) {
         throw new ServiceError(404, "The archive file is gone.", {
           code: "archive_missing",
           hint: "It may have been deleted outside Home. Delete this backup entry.",
@@ -882,7 +882,7 @@ export async function startRestore(
   }
   const c = cfg(deps);
   const abs = resolveArchivePath(c.dir, backup.path);
-  if (!abs || !(await fs.stat(abs).then((s) => s.isFile()).catch(() => false))) {
+  if (!abs || !(await fs.stat(/*turbopackIgnore: true*/ abs).then((s) => s.isFile()).catch(() => false))) {
     throw new ServiceError(404, "The archive file is gone.", {
       code: "archive_missing",
       hint: "It may have been deleted outside Home. Delete this backup entry.",
