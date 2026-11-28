@@ -3,11 +3,12 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { resetBackupEngineForTests } from "@/lib/backups/engine";
 import { MockComposeRunner } from "@/lib/compose/mock";
 import { createTestDb, type Db } from "@/lib/db/client";
 import { auditLog, projects, scheduleRuns, schedules } from "@/lib/db/schema";
 import { resetDeployEngineForTests } from "@/lib/deploy/engine";
-import { createMockDocker } from "@/lib/docker/mock";
+import { createMockDocker, type MockDockerClient } from "@/lib/docker/mock";
 import { ServiceError } from "@/lib/errors";
 import { rescheduleAll, startScheduleRun } from "@/lib/scheduler";
 import {
@@ -24,10 +25,11 @@ import {
 import { createStack } from "@/lib/stacks/service";
 
 describe("schedule input schemas", () => {
-  it("accepts supported kinds with defaults and rejects upcoming ones", () => {
+  it("accepts supported kinds with defaults and rejects unknown ones", () => {
     const ok = createScheduleSchema.parse({ name: " Nightly ", kind: "restart", cron: "0 4 * * *" });
     expect(ok).toEqual({ name: "Nightly", kind: "restart", stackId: null, cron: "0 4 * * *", timezone: null, enabled: true });
-    expect(createScheduleSchema.safeParse({ name: "B", kind: "backup", cron: "0 4 * * *" }).success).toBe(false);
+    expect(createScheduleSchema.safeParse({ name: "B", kind: "backup", cron: "0 4 * * *" }).success).toBe(true);
+    expect(createScheduleSchema.safeParse({ name: "B", kind: "bogus", cron: "0 4 * * *" }).success).toBe(false);
     expect(createScheduleSchema.safeParse({ name: "", kind: "pull", cron: "0 4 * * *" }).success).toBe(false);
     const badTz = createScheduleSchema.safeParse({ name: "x", kind: "pull", cron: "0 4 * * *", timezone: "Mars/Olympus" });
     expect(badTz.success).toBe(false);
@@ -40,17 +42,18 @@ describe("schedule input schemas", () => {
 describe("schedules service", () => {
   let db: Db;
   let dir: string;
-  let deps: { db: Db; runner: MockComposeRunner; dataDir: string; userId: string };
+  let deps: { db: Db; runner: MockComposeRunner; dataDir: string; userId: string; docker: MockDockerClient };
   let stackId: string;
   let otherStackId: string;
 
   beforeEach(async () => {
     resetDeployEngineForTests();
+    resetBackupEngineForTests();
     db = createTestDb();
     dir = mkdtempSync(path.join(tmpdir(), "home-schedules-"));
     const docker = createMockDocker({ dataDir: dir });
     const runner = new MockComposeRunner({ docker, stepDelayMs: 0 });
-    deps = { db, runner, dataDir: dir, userId: "u1" };
+    deps = { db, runner, dataDir: dir, userId: "u1", docker };
     const now = new Date();
     await db.insert(projects).values([
       { id: "p", name: "P", slug: "p", kind: "folder", createdAt: now, updatedAt: now },
@@ -166,9 +169,10 @@ describe("schedules service", () => {
     }, { timeout: 10_000 });
   });
 
-  it("unsupported kinds fail with a clear error when run", async () => {
+  it("backup schedules dispatch to the backup engine", async () => {
     await db.insert(schedules).values({ id: "bk", projectId: "p", kind: "backup", name: "Backup", cron: "0 4 * * *", enabled: true, createdAt: new Date() });
     const { run } = await runScheduleNow("bk", { ...deps, waitMs: 2_000 });
-    expect(run).toMatchObject({ status: "failed", error: "backup schedules are not implemented yet." });
+    expect(run.status).toBe("success");
+    expect(run.output).toMatch(/main: p\/main\/\d{8}-\d{6}-[0-9a-f]{6}\.tar\.gz \(/);
   });
 });

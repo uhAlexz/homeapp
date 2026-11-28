@@ -1,3 +1,4 @@
+import { recoverInterruptedBackups } from "@/lib/backups/engine";
 import { getDb } from "@/lib/db/client";
 import { recoverInterruptedDeployments } from "@/lib/deploy/engine";
 import { startScheduler } from "@/lib/scheduler";
@@ -12,6 +13,8 @@ export async function startHome(): Promise<void> {
     const db = getDb();
     const n = await recoverInterruptedDeployments(db);
     if (n > 0) console.warn(`home: marked ${n} interrupted deployment(s) as failed`);
+    const b = await recoverInterruptedBackups(db);
+    if (b > 0) console.warn(`home: marked ${b} interrupted backup(s) as failed`);
   } catch (err) {
     console.error("home: deployment recovery failed", err);
   }

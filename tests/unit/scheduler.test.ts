@@ -3,11 +3,12 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { resetBackupEngineForTests } from "@/lib/backups/engine";
 import { MockComposeRunner } from "@/lib/compose/mock";
 import { createTestDb, type Db } from "@/lib/db/client";
 import { deployments, projects, scheduleRuns, schedules } from "@/lib/db/schema";
 import { resetDeployEngineForTests } from "@/lib/deploy/engine";
-import { createMockDocker } from "@/lib/docker/mock";
+import { createMockDocker, type MockDockerClient } from "@/lib/docker/mock";
 import { computeNextRun, refreshNextRuns, runDueSchedules, startScheduler, stopScheduler, validateCron } from "@/lib/scheduler";
 import { createStack } from "@/lib/stacks/service";
 
@@ -25,16 +26,17 @@ describe("computeNextRun", () => {
 describe("scheduler dispatch", () => {
   let db: Db;
   let dir: string;
-  let deps: { db: Db; runner: MockComposeRunner; dataDir: string; now: () => Date };
+  let deps: { db: Db; runner: MockComposeRunner; dataDir: string; now: () => Date; docker: MockDockerClient };
   let stackId: string;
 
   beforeEach(async () => {
     resetDeployEngineForTests();
+    resetBackupEngineForTests();
     db = createTestDb();
     dir = mkdtempSync(path.join(tmpdir(), "home-sched-"));
     const docker = createMockDocker({ dataDir: dir });
     const runner = new MockComposeRunner({ docker, stepDelayMs: 0 });
-    deps = { db, runner, dataDir: dir, now: () => new Date() };
+    deps = { db, runner, dataDir: dir, now: () => new Date(), docker };
     const now = new Date();
     await db.insert(projects).values({ id: "p", name: "P", slug: "p", kind: "folder", createdAt: now, updatedAt: now });
     const stack = await createStack("p", { source: "inline", compose: "services:\n  a:\n    image: nginx\n" }, { db, dataDir: dir, docker });
@@ -64,11 +66,12 @@ describe("scheduler dispatch", () => {
 
     vi.setSystemTime(new Date("2026-03-10T10:10:30Z"));
     const runs = await runDueSchedules(deps);
-    expect(runs.map((x) => x.status).sort()).toEqual(["failed", "success"]);
+    expect(runs.map((x) => x.status).sort()).toEqual(["success", "success"]);
 
     const rows = await db.select().from(scheduleRuns);
     const backupRun = rows.find((x) => x.scheduleId === "s-backup")!;
-    expect(backupRun).toMatchObject({ status: "failed", error: "backup schedules are not implemented yet." });
+    expect(backupRun.status).toBe("success");
+    expect(backupRun.output).toMatch(/main: p\/main\/\d{8}-\d{6}-[0-9a-f]{6}\.tar\.gz \(/);
     const restartRun = rows.find((x) => x.scheduleId === "s-restart")!;
     expect(restartRun.status).toBe("success");
     expect(restartRun.output).toMatch(/success/);

@@ -14,7 +14,8 @@ import {
   type SchedulerDeps,
 } from "@/lib/scheduler";
 import { resolveProject } from "@/lib/stacks/service";
-import { SUPPORTED_SCHEDULE_KINDS, type ScheduleRunView, type ScheduleView } from "./types";
+import { parseScheduleConfig } from "./config";
+import { SUPPORTED_SCHEDULE_KINDS, type ScheduleConfig, type ScheduleRunView, type ScheduleView } from "./types";
 
 /**
  * Schedules CRUD for the project page. next_run_at is computed on every save
@@ -44,16 +45,20 @@ const tzSchema = z
   .refine((tz) => tz === "" || isValidTimeZone(tz), "Unknown time zone. Pick one from the list.")
   .nullable();
 
+const configSchema = z.record(z.string(), z.unknown()).nullish();
+
 export const createScheduleSchema = z.object({
   name: nameSchema,
   kind: z.enum(SUPPORTED_SCHEDULE_KINDS, {
-    error: "This kind of schedule isn't available yet. Use Restart, Redeploy or Pull updates.",
+    error: "This kind of schedule isn't available.",
   }),
   /** null = every stack of the project. */
   stackId: z.string().trim().min(1).max(100).nullable().default(null),
   cron: cronSchema,
   timezone: tzSchema.default(null),
   enabled: z.boolean().default(true),
+  /** Kind-specific options (backup/command/cleanup); validated per kind. */
+  config: configSchema,
 });
 
 export const updateScheduleSchema = z
@@ -64,6 +69,7 @@ export const updateScheduleSchema = z
     cron: cronSchema,
     timezone: tzSchema,
     enabled: z.boolean(),
+    config: configSchema,
   })
   .partial();
 
@@ -85,6 +91,7 @@ export function toScheduleView(s: Schedule, stackName: string | null): ScheduleV
     cron: s.cron,
     timezone: s.timezone,
     enabled: s.enabled,
+    config: (s.config as ScheduleConfig | null) ?? null,
     nextRunAt: s.nextRunAt ? s.nextRunAt.toISOString() : null,
     lastRunAt: s.lastRunAt ? s.lastRunAt.toISOString() : null,
     lastStatus: s.lastStatus,
@@ -184,6 +191,8 @@ export async function createSchedule(projectIdOrSlug: string, input: CreateSched
   const timezone = input.timezone || null;
   const now = deps.now?.() ?? new Date();
   const nextRunAt = nextRunFor(input.cron, timezone, input.enabled, now);
+  // Validated per kind: command/cleanup require their options; backup fills defaults.
+  const config = parseScheduleConfig(input.kind, input.config ?? undefined);
   const row: Schedule = {
     id: randomUUID(),
     projectId: project.id,
@@ -193,7 +202,7 @@ export async function createSchedule(projectIdOrSlug: string, input: CreateSched
     cron: input.cron,
     timezone,
     enabled: input.enabled,
-    config: null,
+    config,
     nextRunAt,
     lastRunAt: null,
     lastStatus: null,
@@ -205,7 +214,7 @@ export async function createSchedule(projectIdOrSlug: string, input: CreateSched
       userId: deps.userId ?? null,
       action: "schedule.create",
       target: `${project.name}/${row.name}`,
-      details: { id: row.id, kind: row.kind, stackId: row.stackId, cron: row.cron, timezone, enabled: row.enabled },
+      details: { id: row.id, kind: row.kind, stackId: row.stackId, cron: row.cron, timezone, enabled: row.enabled, config },
     },
     db,
   );
@@ -229,6 +238,14 @@ export async function updateSchedule(id: string, patch: UpdateScheduleInput, dep
   if (patch.cron !== undefined) set.cron = patch.cron;
   if (patch.timezone !== undefined) set.timezone = patch.timezone || null;
   if (patch.enabled !== undefined) set.enabled = patch.enabled;
+  if (patch.config !== undefined) {
+    // Re-validate against the kind the schedule ends up with.
+    const kind = patch.kind ?? existing.kind;
+    set.config = parseScheduleConfig(kind, patch.config ?? undefined);
+  } else if (patch.kind !== undefined && patch.kind !== existing.kind) {
+    // Kind change without options: reset so stale config can't leak across kinds.
+    set.config = parseScheduleConfig(patch.kind, undefined);
+  }
 
   const merged: Schedule = { ...existing, ...set };
   const timingChanged = patch.cron !== undefined || patch.timezone !== undefined || patch.enabled !== undefined;

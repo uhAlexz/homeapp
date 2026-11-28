@@ -5,7 +5,6 @@ import {
   type CloudflareZone,
   type DnsRecordInfo,
   type DnsUpsertResult,
-  type TunnelInfo,
   type TunnelIngressRule,
   type TunnelStatusInfo,
 } from "./client";

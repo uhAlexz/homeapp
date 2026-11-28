@@ -294,7 +294,7 @@ function removeCopy(d: DomainView, stackManaged: boolean): { title: string; body
 export function DomainsTab() {
   const { detail } = useProject();
   const { project, stacks } = detail;
-  const containers = detail.group?.containers ?? [];
+  const containers = useMemo(() => detail.group?.containers ?? [], [detail.group]);
   const hostname = useHostname();
   const router = useRouter();
   const declared = useDeclaredServices(stacks.filter((s) => s.composePath).map((s) => s.id));

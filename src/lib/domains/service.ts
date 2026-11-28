@@ -25,7 +25,6 @@ import { resolveProject, updateStackCompose } from "@/lib/stacks/service";
 import {
   findServeEntry,
   isSocketIntegration,
-  normalizeServePath,
   removeServeEntry,
   serveKey,
   tailscaleClientFor,
@@ -34,7 +33,6 @@ import {
   type TailscaleClient,
 } from "@/lib/tailscale";
 import type {
-  DomainPatch,
   DomainProvider,
   DomainProvidersStatus,
   DomainView,
