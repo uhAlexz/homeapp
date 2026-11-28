@@ -6,11 +6,21 @@
 // Wire it as a `setup` project that desktop-chromium and mobile-chromium
 // depend on (see the report / README note). Without that wiring the specs
 // still work: fixtures.ts recreates the state lazily per worker.
+//
+// The fresh instance is onboarded through the full six-step wizard here (the only run that
+// sees a zero-user database), so each step is captured as
+// artifacts/screenshots/v3/desktop-chromium-onboarding-step<N>.png.
+import { mkdirSync } from "node:fs";
+import path from "node:path";
 import { test as setup, expect } from "@playwright/test";
-import { ensureAdminSession, INSTANCE_TITLE, saveAuthState } from "./helpers";
+import { ensureAdminSession, fullPageScreenshot, INSTANCE_TITLE, SCREENSHOT_DIR, saveAuthState } from "./helpers";
 
 // The SW reloads the page once it activates; keep setup deterministic.
-setup.use({ serviceWorkers: "block", storageState: { cookies: [], origins: [] } });
+setup.use({
+  serviceWorkers: "block",
+  storageState: { cookies: [], origins: [] },
+  viewport: { width: 1440, height: 900 },
+});
 
 setup("authenticate as admin", async ({ page }) => {
   const errors: string[] = [];
@@ -19,7 +29,10 @@ setup("authenticate as admin", async ({ page }) => {
   });
   page.on("pageerror", (err) => errors.push(err.message));
 
-  const outcome = await ensureAdminSession(page);
+  mkdirSync(SCREENSHOT_DIR, { recursive: true });
+  const outcome = await ensureAdminSession(page, async (step) => {
+    await fullPageScreenshot(page, path.join(SCREENSHOT_DIR, `desktop-chromium-onboarding-step${step}.png`));
+  });
   setup.info().annotations.push({ type: "auth", description: outcome });
 
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(INSTANCE_TITLE);

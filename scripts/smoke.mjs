@@ -1,12 +1,12 @@
-// Smoke test (design system v2): drives onboarding → Home → management pages →
+// Smoke test (Platform v3): drives onboarding v2 (six steps) → Home → management pages →
 // settings → logout → login in Chromium at desktop + mobile sizes, then the
-// projects organizer and a debloat cleanup; checks PWA assets, service worker
+// projects list → project page tabs and a debloat cleanup; checks PWA assets, service worker
 // registration, and collects console errors.
 //
-// Onboarding (all three steps, both viewports) and the mobile debloat
-// before / confirm / after screens are written to artifacts/screenshots/v2/
-// as <project>-<page>.png next to the Playwright suite's screenshots; the rest
-// goes to artifacts/screenshots/v2/smoke/.
+// Onboarding (desktop: all six steps; mobile: steps 1–2 before any admin exists, then 3–6 by
+// resuming /onboarding/continue once signed in) and the mobile debloat before / confirm / after
+// screens are written to artifacts/screenshots/v3/ as <project>-<page>.png next to the
+// Playwright suite's screenshots; the rest goes to artifacts/screenshots/v3/smoke/.
 //
 // Usage: node scripts/smoke.mjs   (expects the app already serving on :3100
 // with a FRESH HOME_DATA_DIR and HOME_DEMO_MODE=true, e.g. scripts/e2e-server.mjs)
@@ -17,7 +17,7 @@ import { fileURLToPath } from "node:url";
 
 const root = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
 const BASE = process.env.SMOKE_BASE_URL ?? "http://localhost:3100";
-const V2 = path.join(root, "artifacts", "screenshots", "v2");
+const V2 = path.join(root, "artifacts", "screenshots", "v3");
 const SHOTS = path.join(V2, "smoke");
 mkdirSync(SHOTS, { recursive: true });
 const DESKTOP = "desktop-chromium";
@@ -123,26 +123,44 @@ async function waitForTitle(page, title) {
 }
 
 /**
- * Walks the onboarding wizard on /onboarding (zero-user state), capturing every
- * step as v2/<project>-onboarding-step<N>.png. `finish: false` stops on the
- * summary without creating the admin.
+ * Walks onboarding v2 on /onboarding (zero-user state), capturing every step as
+ * v3/<project>-onboarding-step<N>.png. `createAdmin: false` stops on the account step with the
+ * form filled in (nothing is submitted, so the desktop run still sees a zero-user database).
  */
-async function onboardingFlow(page, project, { finish = true } = {}) {
+async function onboardingFlow(page, project, { createAdmin = true } = {}) {
+  const start = page.getByRole("button", { name: "Get started" });
+  await waitForHydration(start);
+  await shot(page, `${project}-onboarding-step1`, V2);
+  await noHOverflow(page, `${project} onboarding welcome`);
+  await start.click();
   const username = page.locator("#ob-username");
   await waitForHydration(username);
-  await shot(page, `${project}-onboarding-step1`, V2);
   await username.fill(USER.username);
   await page.fill("#ob-password", USER.password);
   await page.fill("#ob-confirm", USER.password);
-  await page.getByRole("button", { name: "Continue" }).click();
-  await page.locator("#ob-title").waitFor({ timeout: 10000 });
   await shot(page, `${project}-onboarding-step2`, V2);
+  await noHOverflow(page, `${project} onboarding account`);
+  if (!createAdmin) return;
   await page.getByRole("button", { name: "Continue" }).click();
+  await page.waitForURL("**/onboarding/continue", { timeout: 15000 });
+  await onboardingRest(page, project);
+}
+
+/** Steps 3–6 (the admin exists): Make it yours → Docker → Connect services → Quick tour → Finish. */
+async function onboardingRest(page, project) {
+  await page.locator("#ob-title").waitFor({ timeout: 15000 });
+  await shot(page, `${project}-onboarding-step3`, V2);
+  await page.getByRole("button", { name: "Continue" }).click();
+  await page.locator('[data-testid="onboarding-step-4"]').getByText("Demo mode", { exact: false }).waitFor({ timeout: 15000 });
+  await shot(page, `${project}-onboarding-step4`, V2);
+  await page.getByRole("button", { name: /^Continue( anyway)?$/ }).click();
+  await page.locator('[data-testid="onboarding-step-5"]').waitFor({ timeout: 10000 });
+  await shot(page, `${project}-onboarding-step5`, V2);
+  await page.getByTestId("onboarding-skip").click();
   const finishBtn = page.getByRole("button", { name: "Finish setup" });
   await finishBtn.waitFor({ timeout: 10000 });
-  await shot(page, `${project}-onboarding-step3`, V2);
-  await noHOverflow(page, `${project} onboarding`);
-  if (!finish) return;
+  await shot(page, `${project}-onboarding-step6`, V2);
+  await noHOverflow(page, `${project} onboarding tour`);
   await finishBtn.click();
   await page.waitForURL(`${BASE}/`, { timeout: 15000 });
 }
@@ -217,9 +235,11 @@ async function desktop(browser) {
   // --- nav sweep (management shell: sidebar + top bar) ---
   for (const [p, name] of [
     ["/projects", "Projects"],
+    ["/templates", "Templates"],
     ["/debloat", "Debloat"],
     ["/settings", "Settings"],
     ["/settings/appearance", "Appearance"],
+    ["/settings/integrations", "Integrations"],
     ["/settings/account", "Account"],
     ["/settings/about", "About"],
     ["/modules/cloudflare", "Cloudflare"],
@@ -285,14 +305,14 @@ async function desktop(browser) {
 }
 
 async function mobileOnboardingShots(browser) {
-  // Must run while the database still has zero users; stops before "Finish setup".
+  // Must run while the database still has zero users; fills the account step but never submits it.
   const ctx = await browser.newContext(MOBILE_CONTEXT);
   const page = await ctx.newPage();
   watch(page, "mobile-onboarding");
   await primeServiceWorker(page);
   await page.goto(`${BASE}/`, { waitUntil: "domcontentloaded" });
   await page.waitForURL("**/onboarding**", { timeout: 15000 });
-  await onboardingFlow(page, MOBILE, { finish: false });
+  await onboardingFlow(page, MOBILE, { createAdmin: false });
   await ctx.close();
 }
 
@@ -312,6 +332,12 @@ async function mobile(browser) {
   await page.getByTestId("dock").waitFor({ timeout: 15000 });
   await shot(page, "home-mobile");
   await noHOverflow(page, "mobile home");
+
+  // Onboarding steps 3–6 on mobile: resume /onboarding/continue like a reload after the account step.
+  await page.evaluate(() => window.sessionStorage.setItem("home.onboarding.v2", JSON.stringify({ step: 2 })));
+  await page.goto(`${BASE}/onboarding/continue`, { waitUntil: "domcontentloaded" });
+  await onboardingRest(page, MOBILE);
+  check("mobile onboarding resume finishes on Home", new URL(page.url()).pathname === "/");
 
   await page.goto(`${BASE}/settings`, { waitUntil: "domcontentloaded" });
   await page.getByRole("heading", { name: "Settings", level: 1 }).waitFor({ timeout: 15000 });
@@ -341,17 +367,22 @@ async function mobile(browser) {
 // Projects organizer + debloat cleanup
 // ---------------------------------------------------------------------------
 
-async function openMediaSheet(page, tag) {
+async function openMediaPage(page, tag) {
   const card = page.locator('[data-testid^="project-card-"]').filter({ hasText: "Media" }).first();
   await card.waitFor({ timeout: 20000 });
-  const details = card.getByRole("button", { name: "Details" });
+  const details = card.getByRole("link", { name: "Details" });
   await waitForHydration(details);
   await details.click();
-  await page.locator('[data-testid="project-detail-sheet"]').waitFor({ timeout: 10000 });
-  await noHOverflow(page, `${tag} detail sheet`);
-  const openKey = new URL(page.url()).searchParams.get("open");
-  check(`${tag} detail sheet opens via ?open=`, !!openKey, openKey ?? "missing");
-  return openKey;
+  await page.waitForURL(`${BASE}/projects/media`, { timeout: 15000 });
+  await page.locator('[data-testid="project-overview"]').waitFor({ timeout: 15000 });
+  await noHOverflow(page, `${tag} project page`);
+  check(`${tag} Details opens /projects/media`, true);
+}
+
+async function openTab(page, id) {
+  const tab = page.getByTestId(`project-tab-${id}`);
+  await waitForHydration(tab);
+  await tab.click();
 }
 
 async function projectsFlow(page, tag, { editEnv }) {
@@ -371,39 +402,50 @@ async function projectsFlow(page, tag, { editEnv }) {
   await shot(page, `projects-${tag}`);
   await noHOverflow(page, `${tag} projects`);
 
-  // Detail sheet → Logs tab
-  const openKey = await openMediaSheet(page, tag);
-  await page.getByRole("tab", { name: "Logs" }).click();
+  // Project page → Logs tab
+  await openMediaPage(page, tag);
+  await shot(page, `project-overview-${tag}`);
+  await openTab(page, "logs");
   const viewer = page.locator('[data-testid="logs-viewer"]');
-  await viewer.waitFor({ timeout: 10000 });
+  await viewer.waitFor({ timeout: 15000 });
   await page.waitForTimeout(2500); // let follow-poll deliver lines
   const logsText = (await viewer.innerText().catch(() => "")).trim();
   check(`${tag} logs viewer shows content`, logsText.length > 0, `${logsText.length} chars`);
-  await shot(page, `detail-logs-${tag}`);
+  await shot(page, `project-logs-${tag}`);
 
   // Environment tab
-  await page.getByRole("tab", { name: "Environment" }).click();
-  await page.locator('[data-testid="env-save"]').waitFor({ timeout: 15000 });
-  await shot(page, `env-${tag}`);
+  await openTab(page, "environment");
+  await page.locator('[data-testid="project-env-save"]').waitFor({ timeout: 15000 });
+  await shot(page, `project-env-${tag}`);
+  await noHOverflow(page, `${tag} environment`);
 
   if (editEnv) {
-    const row = page.locator('[data-testid^="env-row-"]').first();
-    const valInput = row.getByLabel(/^Variable \d+ value$/);
-    await valInput.fill("smoke-4242");
-    await page.locator('[data-testid="env-save"]').click();
+    const value = () => page.locator('[data-testid="project-env-row-TZ"]').getByLabel(/^Variable \d+ value$/);
+    const original = await value().inputValue();
+    await value().fill("Europe/Smoke");
+    await page.locator('[data-testid="project-env-save"]').click();
     await page.getByText("Environment saved").first().waitFor({ timeout: 10000 });
-    // reload + reopen sheet, verify persisted
-    await page.goto(`${BASE}/projects?open=${openKey}`, { waitUntil: "domcontentloaded" });
-    await page.locator('[data-testid="project-detail-sheet"]').waitFor({ timeout: 10000 });
-    await page.getByRole("tab", { name: "Environment" }).click();
-    await page.locator('[data-testid="env-save"]').waitFor({ timeout: 15000 });
-    const persisted = await page
-      .locator('[data-testid^="env-row-"]')
-      .first()
-      .getByLabel(/^Variable \d+ value$/)
-      .inputValue();
-    check("env edit persists after reload", persisted === "smoke-4242", persisted);
-    await page.keyboard.press("Escape");
+    // Reload the tab URL and verify it persisted, then put the seed value back.
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await page.locator('[data-testid="project-env-save"]').waitFor({ timeout: 15000 });
+    await waitForHydration(value());
+    const persisted = await value().inputValue();
+    check("env edit persists after reload", persisted === "Europe/Smoke", persisted);
+    await value().fill(original);
+    await page.locator('[data-testid="project-env-save"]').click();
+    await page.getByText("Environment saved").first().waitFor({ timeout: 10000 });
+  }
+
+  // Remaining tabs render without overflow.
+  for (const [id, ready] of [
+    ["storage", "storage-totals"],
+    ["deployments", "project-deployments"],
+    ["advanced", "compose-validation"],
+  ]) {
+    await openTab(page, id);
+    await page.waitForURL(`${BASE}/projects/media/${id}`, { timeout: 15000 });
+    await page.locator(`[data-testid="${ready}"]`).waitFor({ timeout: 15000 });
+    await noHOverflow(page, `${tag} ${id}`);
   }
 }
 

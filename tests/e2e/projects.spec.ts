@@ -40,16 +40,23 @@ async function gotoProjects(page: Page): Promise<void> {
   await expect(projectCards(page).first()).toBeVisible({ timeout: 20_000 });
 }
 
-async function openMediaSheet(page: Page): Promise<Locator> {
-  const card = cardNamed(page, "Media");
-  const details = card.getByRole("button", { name: "Details" });
+/** "Details" on the Media card goes to the project page (the v2 sheet is retired). */
+async function openMediaPage(page: Page): Promise<void> {
+  const details = cardNamed(page, "Media").getByRole("link", { name: "Details" });
   await waitForHydration(details);
   await details.click();
-  const sheet = page.getByTestId("project-detail-sheet");
-  await expect(sheet).toBeVisible();
-  await expect(sheet.getByRole("heading", { name: /Media/ })).toBeVisible();
-  await expect(page).toHaveURL((url) => url.pathname === "/projects" && url.searchParams.has("open"));
-  return sheet;
+  await page.waitForURL(pathIs("/projects/media"));
+  await expect(page.getByTestId("project-page")).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Media");
+}
+
+/** The Media stack's id, for API-side cleanup. */
+async function mediaStackId(page: Page): Promise<string> {
+  const res = await page.request.get("/api/projects/media");
+  expect(res.ok(), "GET /api/projects/media").toBe(true);
+  const { stacks } = (await res.json()) as { stacks: { id: string }[] };
+  expect(stacks.length).toBeGreaterThan(0);
+  return stacks[0].id;
 }
 
 /** Env key each project edits, so desktop and mobile never touch the same var. */
@@ -93,7 +100,8 @@ test.describe("projects", () => {
     await expect.poll(() => projectCards(page).count()).toBeGreaterThanOrEqual(6);
 
     const search = page.getByRole("textbox", { name: "Search projects" });
-    await typeInto(search, "jelly");
+    // A container name only Media has (templates.spec deploys another Jellyfin).
+    await typeInto(search, "sonarr");
     await expect(projectCards(page)).toHaveCount(1);
     await expect(cardNamed(page, "Media")).toHaveCount(1);
     await expectNoHorizontalOverflow(page, "/projects (filtered)");
@@ -117,61 +125,36 @@ test.describe("projects", () => {
     await expect(dialog).toBeHidden();
   });
 
-  test("Media details: logs and environment edit persists", async ({ page }, testInfo) => {
+  test("Details opens the project page; Environment edit persists", async ({ page }, testInfo) => {
     await gotoProjects(page);
-    let sheet = await openMediaSheet(page);
+    await openMediaPage(page);
 
-    // Containers (default tab)
-    await expect(sheet.getByRole("tab", { name: "Containers" })).toHaveAttribute("aria-selected", "true");
-    await expect(sheet.getByText("jellyfin", { exact: true }).first()).toBeVisible();
-    await expectNoHorizontalOverflow(page, "/projects (sheet)");
-    await saveScreenshot(page, testInfo, "project-sheet-containers");
-
-    // Settings
-    await sheet.getByRole("tab", { name: "Settings" }).click();
-    await expect(sheet.getByLabel("Name", { exact: true })).toHaveValue("Media");
-    await saveScreenshot(page, testInfo, "project-sheet-settings");
-
-    // Logs
-    await sheet.getByRole("tab", { name: "Logs" }).click();
-    const viewer = sheet.getByTestId("logs-viewer");
-    await expect(viewer).toBeVisible({ timeout: 15_000 });
-    await expect.poll(() => viewer.locator(":scope > div > div").count()).toBeGreaterThan(0);
-    await expect(viewer).toContainText(/\S/);
-    await saveScreenshot(page, testInfo, "project-sheet-logs");
-
-    // Environment
-    await sheet.getByRole("tab", { name: "Environment" }).click();
-    await expect(sheet.getByTestId("env-save")).toBeVisible({ timeout: 15_000 });
-    await expect.poll(() => sheet.getByTestId(/^env-row-/).count()).toBeGreaterThanOrEqual(4);
+    await page.getByTestId("project-tab-environment").click();
+    await page.waitForURL(pathIs("/projects/media/environment"));
+    const save = page.getByTestId("project-env-save");
+    await expect(save).toBeVisible({ timeout: 15_000 });
     for (const key of ["TZ", "PUID", "PGID"]) {
-      await expect(sheet.getByTestId(`env-row-${key}`)).toBeVisible();
+      await expect(page.getByTestId(`project-env-row-${key}`)).toBeVisible();
     }
 
-    const projectId = new URL(page.url()).searchParams.get("open");
-    expect(projectId, "?open=<projectId> after opening the sheet").toBeTruthy();
+    const stackId = await mediaStackId(page);
     const key = envKeyFor(testInfo.project.name);
-    const valueInput = (s: Locator) => s.getByTestId(`env-row-${key}`).getByLabel(/^Variable \d+ value$/);
-    const original = await valueInput(sheet).inputValue();
+    const valueInput = () => page.getByTestId(`project-env-row-${key}`).getByLabel(/^Variable \d+ value$/);
+    const original = await valueInput().inputValue();
     const edited = `e2e-${testInfo.project.name}-${Date.now()}`;
 
     try {
-      await typeInto(valueInput(sheet), edited);
-      await sheet.getByTestId("env-save").click();
+      await typeInto(valueInput(), edited);
+      await save.click();
       await expect(toast(page, "Environment saved").first()).toBeVisible();
-      await saveScreenshot(page, testInfo, "project-sheet-environment");
 
-      // Reload: ?open=<projectId> reopens the sheet.
+      // The tab is its own URL: a reload lands back on it with the saved value.
       await page.reload();
-      sheet = page.getByTestId("project-detail-sheet");
-      await expect(sheet).toBeVisible({ timeout: 20_000 });
-      await sheet.getByRole("tab", { name: "Environment" }).click();
-      await expect(sheet.getByTestId("env-save")).toBeVisible({ timeout: 15_000 });
-      await expect(valueInput(sheet)).toHaveValue(edited);
+      await expect(page.getByTestId("project-env-save")).toBeVisible({ timeout: 20_000 });
+      await expect(valueInput()).toHaveValue(edited);
     } finally {
-      // Restore the seed value via the API (keeps reruns against a reused
-      // server clean without masking the original failure with UI errors).
-      const envUrl = `/api/projects/${projectId}/env`;
+      // Restore the seed value via the API (keeps reruns against a reused server clean).
+      const envUrl = `/api/stacks/${stackId}/env`;
       const current = await page.request.get(envUrl);
       if (current.ok()) {
         const { vars } = (await current.json()) as { vars: { key: string; value: string }[] };
@@ -184,16 +167,14 @@ test.describe("projects", () => {
     }
   });
 
-  test("unsaved environment edits ask before the sheet closes", async ({ page }, testInfo) => {
-    await gotoProjects(page);
-    const sheet = await openMediaSheet(page);
-    await sheet.getByRole("tab", { name: "Environment" }).click();
-    const save = sheet.getByTestId("env-save");
+  test("unsaved environment edits ask before leaving the tab", async ({ page }, testInfo) => {
+    await page.goto("/projects/media/environment");
+    const save = page.getByTestId("project-env-save");
     await expect(save).toBeVisible({ timeout: 15_000 });
     await expect(save).toBeDisabled();
 
     const key = envKeyFor(testInfo.project.name);
-    const row = sheet.getByTestId(`env-row-${key}`);
+    const row = page.getByTestId(`project-env-row-${key}`);
     const value = row.getByLabel(/^Variable \d+ value$/);
     // Values are masked until revealed per row.
     await expect(value).toHaveAttribute("type", "password");
@@ -204,23 +185,40 @@ test.describe("projects", () => {
     await typeInto(value, edited);
     await expect(save).toBeEnabled();
 
-    // Closing with unsaved edits asks first; "Keep editing" leaves everything as it was.
-    await sheet.getByRole("button", { name: "Close", exact: true }).click();
+    // Leaving with unsaved edits asks first; "Keep editing" leaves everything as it was.
+    await page.getByTestId("project-tab-containers").click();
     const prompt = page.getByRole("alertdialog", { name: "Discard unsaved changes?" });
     await expect(prompt).toBeVisible();
-    await saveScreenshot(page, testInfo, "project-sheet-discard-prompt");
+    await saveScreenshot(page, testInfo, "project-env-discard-prompt");
     await prompt.getByRole("button", { name: "Keep editing" }).click();
     await expect(prompt).toBeHidden();
-    await expect(sheet).toBeVisible();
+    await expect(page).toHaveURL(pathIs("/projects/media/environment"));
     await expect(value).toHaveValue(edited);
     await expect(save).toBeEnabled();
 
-    // "Discard changes" closes the sheet without saving.
-    await sheet.getByRole("button", { name: "Close", exact: true }).click();
+    // "Discard changes" goes where the user was headed, without saving.
+    await page.getByTestId("project-tab-containers").click();
     await expect(prompt).toBeVisible();
     await prompt.getByRole("button", { name: "Discard changes" }).click();
-    await expect(sheet).toBeHidden();
-    await expect(page).toHaveURL((url) => url.pathname === "/projects" && !url.searchParams.has("open"));
+    await page.waitForURL(pathIs("/projects/media/containers"));
+    await page.getByTestId("project-tab-environment").click();
+    await expect(page.getByTestId(`project-env-row-${key}`).getByLabel(/^Variable \d+ value$/)).not.toHaveValue(edited, {
+      timeout: 15_000,
+    });
+  });
+
+  test("right-click a project card for its actions", async ({ page }) => {
+    await gotoProjects(page);
+    const card = cardNamed(page, "Media");
+    await waitForHydration(card.getByRole("link", { name: "Details" }));
+    await card.getByRole("heading", { name: "Media", exact: true }).click({ button: "right" });
+    const menu = page.getByRole("menu");
+    await expect(menu).toBeVisible();
+    for (const item of ["Restart", "Open details", "View logs"]) {
+      await expect(menu.getByRole("menuitem", { name: item, exact: true })).toBeVisible();
+    }
+    await menu.getByRole("menuitem", { name: "Open details", exact: true }).click();
+    await page.waitForURL(pathIs("/projects/media"));
   });
 
   test("group start/stop", async ({ page }, testInfo) => {

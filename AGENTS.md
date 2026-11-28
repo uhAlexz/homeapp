@@ -41,7 +41,8 @@ src/lib/wallpapers.ts   WALLPAPER_PRESETS, parseWallpaper (legacy dusk/porch/fog
 src/lib/app-icons.ts    resolveImageIcon / resolveGroupIcon / appIconUrl; slugs in app-icons.generated.ts
 src/components/         icons.tsx (semantic reicon map + LOGO_ICONS), app-icon, status-dot, wallpaper, command-menu (⌘K),
                         dock/ (glass dock; geometry in --dock-height/--dock-offset), home/ (Umbrel desktop),
-                        shell/ (sidebar, topbar), projects/, debloat/, settings/, auth/,
+                        shell/ (sidebar, topbar, breadcrumbs), projects/ (list), project/ (project page, tabs/,
+                        compose-editor, new-project-wizard), templates/, integrations/, tour/, debloat/, settings/, auth/,
                         liquid-glass/ (vendored MIT, don't edit), ui/ (shadcn)
 src/lib/nav.ts          HOME_NAV / SETTINGS_NAV / MODULE_NAV, breadcrumbs, isActive
 public/app-icons/       vendored logos; regenerate with `node scripts/fetch-app-icons.mjs`
@@ -200,6 +201,31 @@ compose editor / Git / existing file), **Domains**, **Environment**, **Storage**
 later), **Deployments**, **Backups**, **Schedules**, **Logs**, **Advanced** (compose editor with validation, restart
 policy, resource limits, labels, networks; danger zone). "New project" flow: name/icon → first stack (template, compose
 editor, Git, existing file) → deploy with live log.
+
+### Phase 2 as built (where reality differs from / refines the design above)
+- Routes: `/projects/new` (3-step wizard), `/projects/[slug]/<tab>` (layout loads `ProjectDetail` once; `ProjectProvider`
+  polls every 5s; tabs read `useProject()`), `/templates` (`?q= ?tag= ?sort= ?project=<slug>` = add as a stack to that
+  project), `/templates/[id]`, `/templates/[id]/deploy` (4 steps: basics, access, configuration, review),
+  `/settings/integrations` (`?connect=<kind>` opens that provider's dialog), `/onboarding/continue`.
+  Deploy flows land on `/projects/<slug>/deployments?deployment=<id>`; the Home checklist links to `/projects/<slug>/schedules`.
+- Projects list: registered projects' "Details" / card click / right-click "Open details" navigate to the project page;
+  only Detected (`auto:`) groups and Ungrouped still use the sheet (`?open=`); `?open=<projectId>` redirects.
+- Onboarding v2 (6 steps): Welcome → Account (Continue creates the admin + session immediately and `replaceState`s to
+  `/onboarding/continue`) → Make it yours → Docker check → Connect services (optional) → Quick tour → "Finish setup".
+  Progress lives in `sessionStorage["home.onboarding.v2"]`; `/onboarding/continue` without it redirects Home. The proxy
+  treats `/onboarding/continue` (and `/templates`) as app routes, so only `/login` and `/onboarding` bounce signed-in users.
+- Home "Get started" card (`src/components/tour/`): checklist detected from data (Home-deployed stack, integration,
+  schedule, cleanup), dismiss/tour state in `localStorage["home.gettingStarted.v1"]`, hidden when all done;
+  "Take the tour" runs the spotlight over `data-tour`/testid targets.
+- Unsaved forms on project tabs (Environment, Advanced) use `useLeaveGuard` (`src/components/project/leave-guard.tsx`):
+  in-app link clicks ask "Discard unsaved changes?"; full unloads use `useBeforeUnload`.
+- Deployment logs: compose writes progress to stderr, so only stderr lines that read like errors are tinted red.
+- Demo mode: any provider token starting with `demo_` verifies (Git providers as account `demo`); anything else is
+  rejected (401 `bad_token` + hint); the Tailscale socket reports `demo.ts.net`; the template catalog is the bundled snapshot ("Offline catalog"); compose actions go through
+  `MockComposeRunner` (realistic pull/create/start lines, ~2s per deploy).
+- Test ids: kebab-case `<area>-<thing>[-<id>]`, e.g. `project-tab-<id>`, `project-env-row-<KEY>`, `stack-card-<slug>`,
+  `schedule-row-<id>`, `template-card-<id>`, `wizard-step-<n>`, `wizard-port-<service>-<port>`, `integration-connect-<kind>`,
+  `onboarding-step-<n>` (1-based), `tour-spotlight`/`tour-next`. E2E screenshots go to `artifacts/screenshots/v3/`.
 
 ### UX primitives
 - Native context menu never shows inside the app: a global `ContextMenuProvider` intercepts `contextmenu`, shows a
