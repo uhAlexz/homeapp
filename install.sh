@@ -103,17 +103,22 @@ ok "Home is up"
 
 # ── `home` CLI wrapper ───────────────────────────────────────────────────────
 # Execs into the container so the CLI runs where better-sqlite3 + /data live.
-CLI_WRAPPER='#!/usr/bin/env bash
-# home — admin CLI for Home (docker-exec wrapper; the real CLI is in the image)
-FLAGS="-i"; [ -t 0 ] && [ -t 1 ] && FLAGS="-it"
-exec docker exec "$FLAGS" home node /app/cli/home.mjs "$@"'
+# `home update` is handled on the host: the container can't rebuild itself.
 CLI_DIR=""
 if [ -w /usr/local/bin ]; then
   CLI_DIR=/usr/local/bin
 else
   mkdir -p "$HOME/.local/bin" && CLI_DIR="$HOME/.local/bin"
 fi
-printf '%s\n' "$CLI_WRAPPER" > "$CLI_DIR/home"
+{
+  printf '#!/usr/bin/env bash\n'
+  printf '# home — admin CLI for Home (docker-exec wrapper; the real CLI is in the image)\n'
+  printf 'if [ "$1" = update ]; then\n'
+  printf '  cd %q && git fetch --depth 1 origin %q && git checkout -q FETCH_HEAD && exec docker compose up -d --build\n' "$INSTALL_DIR" "$REF"
+  printf 'fi\n'
+  printf 'FLAGS="-i"; [ -t 0 ] && [ -t 1 ] && FLAGS="-it"\n'
+  printf 'exec docker exec "$FLAGS" home node /app/cli/home.mjs "$@"\n'
+} > "$CLI_DIR/home"
 chmod +x "$CLI_DIR/home"
 if [ "$CLI_DIR" = /usr/local/bin ] || [[ ":$PATH:" == *":$CLI_DIR:"* ]]; then
   ok "\`home\` CLI installed"
@@ -133,8 +138,8 @@ echo "Manage:"
 echo "    home status                                        # instance summary"
 echo "    home reset-password                                # reset the admin password"
 echo "    home help                                          # all CLI commands"
+echo "    home update                                        # pull + rebuild + restart"
 echo "    docker compose -f $INSTALL_DIR/compose.yaml logs -f    # logs"
-echo "    docker compose -f $INSTALL_DIR/compose.yaml pull && docker compose -f $INSTALL_DIR/compose.yaml up -d   # update"
 echo
 echo "Note: mounting the Docker socket gives Home root-level control of this"
 echo "host's containers. Put it behind your tailnet/VPN, not the public internet."

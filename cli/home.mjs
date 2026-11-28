@@ -14,6 +14,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
+import { execFileSync } from "node:child_process";
 import { randomBytes, scryptSync } from "node:crypto";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
@@ -237,6 +238,69 @@ function version() {
   return "(unknown)";
 }
 
+// ---------------------------------------------------------------------------
+// update — pull the repo and rebuild. Must run on the HOST (the container
+// can't rebuild itself); the install.sh `home` wrapper routes `update` here
+// with HOME_INSTALL_DIR set.
+// ---------------------------------------------------------------------------
+
+function inContainer() {
+  return fs.existsSync("/.dockerenv") || !!process.env.container;
+}
+
+function installDir() {
+  for (const dir of [process.env.HOME_INSTALL_DIR, path.join(HERE, ".."), process.cwd()]) {
+    if (!dir) continue;
+    const d = path.resolve(dir);
+    if (fs.existsSync(path.join(d, "package.json")) && fs.existsSync(path.join(d, ".git"))) return d;
+  }
+  return null;
+}
+
+function run(cmd, args, cwd) {
+  try {
+    execFileSync(cmd, args, { cwd, stdio: "inherit" });
+  } catch (err) {
+    fail(`\`${cmd} ${args.join(" ")}\` failed${err.status ? ` (exit ${err.status})` : ""}: ${err.message}`);
+  }
+}
+
+function cmdUpdate() {
+  const dir = installDir();
+  if (!dir || inContainer()) {
+    if (inContainer()) {
+      console.log("You're inside the Home container — it can't rebuild itself.");
+      console.log("Run `home update` on the host (the wrapper install.sh installed) or:");
+      console.log("    cd <your install dir> && git pull && docker compose up -d --build");
+    } else {
+      fail(
+        "Couldn't find a git checkout of Home.",
+        "Run inside the installed directory, or set HOME_INSTALL_DIR=/path/to/home.",
+      );
+    }
+    return;
+  }
+
+  const before = version();
+  console.log(`Updating Home in ${dir} (currently ${before})…`);
+  // install.sh clones --depth 1 and checks out FETCH_HEAD (detached), so
+  // `git pull` would fail; fetch the remote's default ref and check it out.
+  const ref = process.env.HOME_REF || "HEAD";
+  run("git", ["fetch", "--depth", "1", "origin", ref], dir);
+  run("git", ["checkout", "-q", "FETCH_HEAD"], dir);
+  const after = version();
+
+  const compose = ["compose.yaml", "compose.yml", "docker-compose.yml", "docker-compose.yaml"].find((f) =>
+    fs.existsSync(path.join(dir, f)),
+  );
+  if (compose) {
+    run("docker", ["compose", "-f", compose, "up", "-d", "--build"], dir);
+    console.log(`\nHome updated ${before} → ${after} and restarted.`);
+  } else {
+    console.log(`\nUpdated ${before} → ${after}. No compose file here — restart Home however you run it.`);
+  }
+}
+
 const HELP = `home — admin CLI for Home (single-user)
 
 Usage: home <command>
@@ -249,6 +313,7 @@ Usage: home <command>
   mcp-token              Show the configured MCP bearer token
   reset                  Factory reset: delete home.db (asks to confirm)
                          --yes-i-am-sure   skip the prompt
+  update                 Pull the latest code and rebuild (run on the host)
   version                Print the app version
   help                   This text
 
@@ -268,6 +333,7 @@ const COMMANDS = {
   },
   "mcp-token": () => cmdMcpToken(),
   reset: (a) => cmdReset(a.flags),
+  update: () => cmdUpdate(),
   version: () => console.log(version()),
   help: () => console.log(HELP),
 };
