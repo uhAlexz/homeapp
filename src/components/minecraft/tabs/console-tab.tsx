@@ -17,10 +17,11 @@ interface ConsoleLine {
 }
 
 const HISTORY_LIMIT = 20;
+const LINE_CAP = 2000;
 
 /**
- * Console tab: rcon command box (bigger than the card version) with shell-like
- * history — ArrowUp/Down walks the last 20 commands, kept per-server in
+ * Console tab: the live container log (polled every 2.5s) merged with the rcon
+ * command box — ArrowUp/Down walks the last 20 commands, kept per-server in
  * sessionStorage. Players online refresh alongside the status poll.
  */
 export function MinecraftConsoleTab() {
@@ -52,6 +53,41 @@ export function MinecraftConsoleTab() {
     }
     historyIndexRef.current = -1;
   }, [historyKey]);
+
+  // Live server log — poll the container's docker logs and append only new
+  // lines (dedupe on ts|stream|text; the same second can legitimately repeat).
+  const seenRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    const cid = server.containerId;
+    if (!cid) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const pull = async () => {
+      const out = await apiFetch<{ lines: { ts: string; stream: string; text: string }[] }>(
+        `/api/containers/${encodeURIComponent(cid)}/logs?tail=200`,
+      );
+      if (cancelled || !out.ok) {
+        if (!cancelled) timer = setTimeout(() => void pull(), 4000);
+        return;
+      }
+      const seen = seenRef.current;
+      if (seen.size > 6000) seen.clear();
+      const fresh: ConsoleLine[] = [];
+      for (const l of out.data.lines) {
+        const key = `${l.ts}|${l.stream}|${l.text}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        fresh.push({ kind: l.stream === "stderr" ? "err" : "out", text: l.text });
+      }
+      if (fresh.length > 0) setLines((prev) => [...prev, ...fresh].slice(-LINE_CAP));
+      timer = setTimeout(() => void pull(), 2500);
+    };
+    void pull();
+    return () => {
+      cancelled = true;
+      if (timer !== undefined) clearTimeout(timer);
+    };
+  }, [server.containerId]);
 
   // Players refresh with the poll (status / online count changes).
   useEffect(() => {
@@ -137,8 +173,8 @@ export function MinecraftConsoleTab() {
           </CardTitle>
           <CardDescription>
             {consoleEnabled
-              ? "Commands run over rcon inside the server container. Press ↑ for history."
-              : "Bedrock servers have no rcon — only Java servers accept commands from Home."}
+              ? "Live server log — commands run over rcon. Press ↑ for history."
+              : "Live server log — Bedrock has no rcon, so commands are unavailable."}
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-3 pt-4">
@@ -217,8 +253,17 @@ export function MinecraftConsoleTab() {
                 <li
                   key={p.uuid || p.name}
                   title={p.op ? "Operator" : undefined}
-                  className="rounded-md border border-border bg-muted/40 px-1.5 py-0.5 font-mono text-[11px] leading-4 text-muted-foreground"
+                  className="flex items-center gap-1.5 rounded-md border border-border bg-muted/40 py-0.5 pl-0.5 pr-1.5 font-mono text-[11px] leading-4 text-muted-foreground"
                 >
+                  {/* eslint-disable-next-line @next/next/no-img-element -- tiny remote avatar */}
+                  <img
+                    src={`https://mc-heads.net/avatar/${encodeURIComponent(p.name)}/16`}
+                    width={16}
+                    height={16}
+                    alt=""
+                    loading="lazy"
+                    className="size-4 rounded-sm"
+                  />
                   {p.name}
                   {p.op ? " (op)" : ""}
                 </li>

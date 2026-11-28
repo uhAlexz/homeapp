@@ -146,7 +146,12 @@ export function modrinthSearchUrl(input: {
   limit?: number;
   offset?: number;
 }): string {
-  const facets: string[][] = [[`project_type:${input.kind}`]];
+  // Plugins live under TWO project types on Modrinth: "plugin" (newer uploads)
+  // and "mod" (the original bucket — WorldEdit, LuckPerms & co. publish their
+  // Bukkit/Paper jars there). The loader categories do the real filtering.
+  const facets: string[][] = [
+    input.kind === "plugin" ? ["project_type:plugin", "project_type:mod"] : [`project_type:${input.kind}`],
+  ];
   if (input.loaders && input.loaders.length > 0) {
     facets.push(input.loaders.map((l) => `categories:${l}`));
   }
@@ -221,6 +226,26 @@ interface RawVersion {
   }[];
 }
 
+let latestReleaseCache: { at: number; version: string | null } | null = null;
+
+/**
+ * The newest released Minecraft version per Modrinth's tag feed — what
+ * "latest" means when a server doesn't pin VERSION (cached 30 min; a
+ * failed fetch caches null briefly rather than hammering the API).
+ */
+export async function latestGameVersion(deps: ModrinthDeps = {}): Promise<string | null> {
+  if (deps.demo === true || (deps.demo !== false && isDemoMode())) return "1.21.1";
+  if (latestReleaseCache && Date.now() - latestReleaseCache.at < 30 * 60_000) return latestReleaseCache.version;
+  const data = (await getJson(deps, `${MODRINTH_API}/tag/game_version`, "game version list").catch(() => null)) as
+    | { version?: string; version_type?: string }[]
+    | null;
+  const release =
+    (Array.isArray(data) ? data : []).find((v) => v.version_type === "release" && typeof v.version === "string")
+      ?.version ?? null;
+  latestReleaseCache = { at: Date.now(), version: release };
+  return release;
+}
+
 /** `GET /v2/project/<id>/version?loaders=[…]&game_versions=[…]` — newest first. */
 export function modrinthVersionsUrl(projectId: string, loaders: string[], gameVersion?: string): string {
   const params = new URLSearchParams();
@@ -256,10 +281,18 @@ export async function fetchModFile(
       hint: "Pick a project that supports servers.",
     });
   }
-  if (project.project_type && project.project_type !== input.kind) {
+  // The loader-filtered version query is the real compatibility check — the
+  // project_type gate only rules out types that can never run on a server
+  // (packs, resource/shader packs) and plugin-typed projects for mod loaders.
+  // A "mod" project CAN carry bukkit/paper builds, so plugins allow it.
+  const NON_RUNNABLE = new Set(["modpack", "resourcepack", "datapack", "shader"]);
+  const wrongKind =
+    (project.project_type && NON_RUNNABLE.has(project.project_type)) ||
+    (input.kind === "mod" && project.project_type === "plugin");
+  if (wrongKind) {
     throw new ServiceError(
       400,
-      `${project.title ?? projectId} is a ${project.project_type}, not a ${input.kind} — it can't run on this server.`,
+      `${project.title ?? projectId} is a ${project.project_type} — it can't run on this server.`,
       { code: "kind_mismatch", hint: `This server installs ${input.kind}s.` },
     );
   }

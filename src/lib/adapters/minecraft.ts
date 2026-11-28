@@ -22,6 +22,24 @@ export interface MinecraftServer {
   status: MinecraftServerStatus;
   players: { online: number; max: number };
   memoryMb: number;
+  /** Home-generated compose (files live under the stack dir) vs an adopted compose. */
+  managed: boolean;
+  /**
+   * Files-API root for the server dir: "data" for managed stacks;
+   * "volumes/<seg>" (the compose volume mounted under the data dir's basename)
+   * for adopted stacks.
+   */
+  filesRoot: string;
+  /** itzg JVM_OPTS env, when set. */
+  jvmOpts: string | null;
+  /** itzg USE_AIKAR_FLAGS env. */
+  aikarFlags: boolean;
+  /** The compose `command:` line (adopted plain-java servers), when set. */
+  command: string | null;
+  /** The compose image is an itzg/minecraft-* image — env JVM knobs apply. */
+  itzg: boolean;
+  /** A compose file exists and can be patched for startup settings. */
+  composeEditable: boolean;
   containerId?: string;
 }
 

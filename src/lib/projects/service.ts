@@ -732,10 +732,11 @@ export async function containerLogs(
   id: string,
   tail: number | undefined,
   client: DockerClient = getDocker(),
+  since?: number,
 ): Promise<{ lines: LogLine[] }> {
   const containers = await client.listContainers();
   const c = containers.find((x) => x.id === id || x.name === id);
   if (!c) throw new ServiceError(404, "Container not found.");
-  const lines = await client.logs(c.id, { tail: clampTail(tail) });
+  const lines = await client.logs(c.id, { tail: clampTail(tail), ...(since !== undefined ? { since } : {}) });
   return { lines };
 }

@@ -17,9 +17,11 @@ export async function GET(req: NextRequest, ctx: Ctx) {
 
   const tailParam = Number(req.nextUrl.searchParams.get("tail"));
   const tail = Number.isFinite(tailParam) && tailParam > 0 ? tailParam : undefined;
+  const sinceParam = Number(req.nextUrl.searchParams.get("since"));
+  const since = Number.isFinite(sinceParam) && sinceParam > 0 ? sinceParam : undefined;
 
   try {
-    const { lines } = await containerLogs(decodeURIComponent(id), tail, getDocker());
+    const { lines } = await containerLogs(decodeURIComponent(id), tail, getDocker(), since);
     return NextResponse.json({ lines }, { headers: { "Cache-Control": "no-store" } });
   } catch (err) {
     if (err instanceof ServiceError) {

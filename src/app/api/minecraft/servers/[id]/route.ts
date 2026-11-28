@@ -3,8 +3,8 @@ import { guard, handleError, isAuthError, NO_STORE, parseBody } from "@/lib/api/
 import {
   deleteMinecraftServer,
   getMinecraftServer,
-  renameMinecraftServer,
-  renameMinecraftServerSchema,
+  updateMinecraftServer,
+  updateMinecraftServerSchema,
 } from "@/lib/minecraft/service";
 
 export const dynamic = "force-dynamic";
@@ -26,18 +26,22 @@ export async function GET(req: NextRequest, ctx: Ctx) {
   }
 }
 
-/** Body: { name } — rename the server (its stack). */
+/**
+ * Body: { name?, jvmOpts?, aikarFlags?, command?, apply? } — rename and/or
+ * update startup settings. Compose edits land in the server's compose file;
+ * apply: true enqueues an up deployment so they take effect.
+ */
 export async function PATCH(req: NextRequest, ctx: Ctx) {
   const auth = await guard(req, { mutating: true });
   if (isAuthError(auth)) return auth;
   const { id } = await ctx.params;
-  const body = await parseBody(req, renameMinecraftServerSchema);
+  const body = await parseBody(req, updateMinecraftServerSchema);
   if ("response" in body) return body.response;
   try {
-    const server = await renameMinecraftServer(id, body.data.name, { userId: auth.id });
-    return NextResponse.json({ server });
+    const { server, deployment } = await updateMinecraftServer(id, body.data, { userId: auth.id });
+    return NextResponse.json({ server, deployment });
   } catch (err) {
-    return handleError(err, "Could not rename the server");
+    return handleError(err, "Could not update the server");
   }
 }
 

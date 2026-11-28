@@ -28,6 +28,8 @@ export interface ComposeServiceInfo {
   image: string | null;
   build: boolean;
   containerName: string | null;
+  /** Raw `command:` value — string form, or the array joined with spaces. */
+  command: string | null;
   ports: ComposePort[];
   volumes: ComposeVolumeMount[];
   environment: Record<string, string>;
@@ -304,6 +306,9 @@ export function parseCompose(text: string, opts: ParseComposeOptions = {}): Comp
       image: image || null,
       build,
       containerName: str(d.container_name),
+      command: Array.isArray(d.command)
+        ? (d.command as unknown[]).map((x) => str(x) ?? "").join(" ").trim() || null
+        : str(d.command),
       ports: parsePorts(interpolateList(d.ports)),
       volumes: parseVolumes(interpolateList(d.volumes)),
       environment: parseEnvironment(d.environment),

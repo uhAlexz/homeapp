@@ -265,7 +265,8 @@ describe("searchModrinth", () => {
     expect(out.hits.map((h) => h.slug)).toEqual(["viaversion"]);
     const parsed = new URL(url);
     const facets = JSON.parse(parsed.searchParams.get("facets")!);
-    expect(facets).toContainEqual(["project_type:plugin"]);
+    // Plugins can publish under either project type on Modrinth.
+    expect(facets).toContainEqual(["project_type:plugin", "project_type:mod"]);
     expect(facets).toContainEqual(["categories:paper", "categories:bukkit"]);
     expect(facets).toContainEqual(["versions:1.20.4"]);
   });
@@ -325,11 +326,32 @@ describe("fetchModFile", () => {
     ).rejects.toMatchObject({ status: 400, code: "client_only" });
 
     const wrongKind = fakeFetch({
-      "/project/lithium": () => ({ json: { id: "lithium", slug: "lithium", title: "Lithium", project_type: "mod", server_side: "optional" } }),
+      "/project/somepack": () => ({ json: { id: "somepack", slug: "somepack", title: "SomePack", project_type: "resourcepack", server_side: "optional" } }),
+      "/project/via": () => ({ json: { id: "via", slug: "viaversion", title: "ViaVersion", project_type: "plugin", server_side: "required" } }),
     });
+    // A resource pack can never run on a server.
     await expect(
-      fetchModFile("lithium", { kind: "plugin", loaders: ["paper"] }, { fetch: wrongKind, demo: false }),
+      fetchModFile("somepack", { kind: "plugin", loaders: ["paper"] }, { fetch: wrongKind, demo: false }),
     ).rejects.toMatchObject({ status: 400, code: "kind_mismatch" });
+    // A plugin-typed project can't be a mod loader's mod.
+    await expect(
+      fetchModFile("via", { kind: "mod", loaders: ["fabric"] }, { fetch: wrongKind, demo: false }),
+    ).rejects.toMatchObject({ status: 400, code: "kind_mismatch" });
+  });
+
+  it("allows mod-typed projects for plugin servers — the loader query decides (WorldEdit-style)", async () => {
+    const fetcher = fakeFetch({
+      "/project/worldedit/version": () => ({ json: versionList }),
+      "/project/worldedit": () => ({ json: { id: "worldedit", slug: "worldedit", title: "WorldEdit", project_type: "mod", server_side: "required" } }),
+      "cdn.test/lithium-2.0.jar": () => ({ bytes: LITHIUM_JAR }),
+    });
+    const file = await fetchModFile(
+      "worldedit",
+      { kind: "plugin", loaders: ["paper", "bukkit", "spigot"] },
+      { fetch: fetcher, demo: false },
+    );
+    expect(file.title).toBe("WorldEdit");
+    expect(file.fileName).toBe("lithium-2.0.jar");
   });
 
   it("404s when no version matches the loader/game-version filters", async () => {

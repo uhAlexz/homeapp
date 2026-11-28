@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { asc, eq } from "drizzle-orm";
+import { isMap, parseDocument, YAMLMap } from "yaml";
 import { z } from "zod";
 import type {
   CreateServerInput,
@@ -32,6 +33,7 @@ import { getDocker } from "@/lib/docker";
 import type { ContainerSummary, DockerClient } from "@/lib/docker/types";
 import { workloadKey } from "@/lib/docker/types";
 import { ServiceError } from "@/lib/errors";
+import { writeFile } from "@/lib/files/service";
 import { inspectComposeFile, latestDeploymentRows } from "@/lib/projects/service";
 import {
   createProject,
@@ -43,6 +45,7 @@ import {
 import { buildMinecraftCompose, DEFAULT_MEMORY_MB, DEFAULT_PORT, JAVA_SERVER_TYPES } from "./compose";
 import {
   fetchModFile,
+  latestGameVersion,
   loadersForServerType,
   MAX_MOD_FILE_BYTES,
   searchModrinth,
@@ -257,6 +260,16 @@ interface ServerSpec {
   port: number;
   memoryMb: number;
   maxPlayers: number | null;
+  /** Container path holding the server dir ("/data", "/home/container"…); null when unknown. */
+  serverDir: string | null;
+  /** itzg JVM_OPTS env, when the compose sets it. */
+  jvmOpts: string | null;
+  /** itzg USE_AIKAR_FLAGS env. */
+  aikarFlags: boolean;
+  /** The compose `command:` line (adopted plain-java servers), when set. */
+  command: string | null;
+  /** The compose image is an itzg/minecraft-* image (env-driven JVM knobs apply). */
+  itzg: boolean;
 }
 
 const DEFAULT_SPEC: ServerSpec = {
@@ -266,6 +279,11 @@ const DEFAULT_SPEC: ServerSpec = {
   port: DEFAULT_PORT.java,
   memoryMb: DEFAULT_MEMORY_MB,
   maxPlayers: null,
+  serverDir: null,
+  jvmOpts: null,
+  aikarFlags: false,
+  command: null,
+  itzg: false,
 };
 
 /**
@@ -314,6 +332,11 @@ function specFromContainers(mine: ContainerSummary[]): ServerSpec {
     port,
     memoryMb: edition === "java" ? DEFAULT_MEMORY_MB : 0,
     maxPlayers: null,
+    serverDir: null,
+    jvmOpts: null,
+    aikarFlags: false,
+    command: null,
+    itzg: false,
   };
 }
 
@@ -518,6 +541,8 @@ async function specFor(
       : "vanilla";
   const version = env.VERSION?.trim() ? env.VERSION.trim() : "latest";
   const published = svc.ports.find((p) => p.published !== undefined)?.published;
+  const serverDir =
+    svc.volumes.find((v) => SERVER_DIR_CANDIDATES.includes(v.target))?.target ?? svc.volumes[0]?.target ?? null;
   return {
     edition,
     type: await probeType(type, edition, svc.volumes),
@@ -525,6 +550,11 @@ async function specFor(
     port: published ?? DEFAULT_PORT[edition],
     memoryMb: parseMemoryMb(env.MEMORY) ?? (edition === "java" ? DEFAULT_MEMORY_MB : 0),
     maxPlayers: parseMaxPlayers(env.MAX_PLAYERS),
+    serverDir,
+    jvmOpts: env.JVM_OPTS?.trim() ? env.JVM_OPTS.trim() : null,
+    aikarFlags: /^true$/i.test(env.USE_AIKAR_FLAGS ?? ""),
+    command: svc.command,
+    itzg: /itzg\/minecraft/i.test(svc.image ?? ""),
   };
 }
 
@@ -609,6 +639,20 @@ async function toServerView(
     status,
     players,
     memoryMb: spec.memoryMb,
+    managed: stack.managed,
+    // Files-API path of the server dir inside the stack target: managed stacks
+    // bind ./data directly; adopted stacks reach their data dir through the
+    // compose volume mounted at volumes/<basename-of-target>.
+    filesRoot: stack.managed
+      ? "data"
+      : spec.serverDir
+        ? `volumes/${spec.serverDir.split("/").filter(Boolean).pop()}`
+        : "volumes",
+    jvmOpts: spec.jvmOpts,
+    aikarFlags: spec.aikarFlags,
+    command: spec.command,
+    itzg: spec.itzg,
+    composeEditable: stack.composePath !== null,
     ...(running ? { containerId: running.id } : {}),
   };
 }
@@ -1283,6 +1327,132 @@ export async function renameMinecraftServer(id: string, name: string, deps: Mine
   return getMinecraftServer(id, deps);
 }
 
+// ---------------------------------------------------------------------------
+// Startup settings — JVM env (itzg) and the compose command (plain java)
+// ---------------------------------------------------------------------------
+
+export const updateMinecraftServerSchema = z.object({
+  name: z
+    .string()
+    .trim()
+    .min(MIN_NAME, `Names are at least ${MIN_NAME} characters.`)
+    .max(MAX_NAME, `Names are at most ${MAX_NAME} characters.`)
+    .optional(),
+  /** itzg JVM_OPTS — arbitrary JVM flags ("-Xms2G -XX:+UseG1GC" or mcflags output). Empty clears it. */
+  jvmOpts: z.string().max(4000).optional(),
+  /** itzg USE_AIKAR_FLAGS — ship Aikar's flags from the image instead of hand-rolled opts. */
+  aikarFlags: z.boolean().optional(),
+  /** The compose `command:` line — adopted servers that run plain java + server.jar. Empty removes it. */
+  command: z.string().max(4000).optional(),
+  /** Redeploy after saving so the new startup takes effect (recreates the container). */
+  apply: z.boolean().optional(),
+});
+
+type StartupPatch = Pick<z.infer<typeof updateMinecraftServerSchema>, "jvmOpts" | "aikarFlags" | "command">;
+
+/**
+ * Rewrite JVM/startup knobs inside the server's compose file, preserving
+ * comments via a YAML document round-trip. itzg images take env knobs
+ * (JVM_OPTS / USE_AIKAR_FLAGS); adopted plain-java servers take `command:`.
+ */
+async function patchServerCompose(stack: Stack, patch: StartupPatch): Promise<void> {
+  if (!stack.composePath) {
+    throw new ServiceError(400, "This server has no compose file to edit.", {
+      code: "no_compose_file",
+      hint: "Adopt the server with its compose path, or edit the container's startup in Docker.",
+    });
+  }
+  const text = await fs.readFile(stack.composePath, "utf8").catch((err) => {
+    throw new ServiceError(404, "The server's compose file can't be read.", {
+      code: "file_missing",
+      hint: (err as NodeJS.ErrnoException | undefined)?.code === "ENOENT" ? `Missing: ${stack.composePath}` : undefined,
+    });
+  });
+  const parsed = parseCompose(text);
+  if (!parsed.ok || parsed.model.services.length === 0) {
+    throw new ServiceError(400, "The compose file isn't valid — edit it in the compose editor first.", {
+      code: "invalid_compose",
+      hint: parsed.ok ? undefined : parsed.error.message,
+    });
+  }
+  const svcName = parsed.model.services[0].name;
+  const doc = parseDocument(text);
+  const envPath = ["services", svcName, "environment"];
+  const envNode = doc.getIn(envPath, true);
+  if (envNode !== undefined && !isMap(envNode)) {
+    throw new ServiceError(400, "This compose declares environment as a list, not a map.", {
+      code: "invalid_compose",
+      hint: "Edit JVM_OPTS in the compose editor instead.",
+    });
+  }
+  const setEnv = (key: string, value: string | null) => {
+    if (envNode === undefined) doc.setIn(envPath, new YAMLMap());
+    if (value === null) doc.deleteIn([...envPath, key]);
+    else doc.setIn([...envPath, key], value);
+  };
+  if (patch.jvmOpts !== undefined) setEnv("JVM_OPTS", patch.jvmOpts.trim() || null);
+  if (patch.aikarFlags !== undefined) setEnv("USE_AIKAR_FLAGS", patch.aikarFlags ? "true" : null);
+  if (patch.command !== undefined) {
+    const cmd = patch.command.trim();
+    if (cmd) doc.setIn(["services", svcName, "command"], cmd);
+    else doc.deleteIn(["services", svcName, "command"]);
+  }
+  const out = doc.toString();
+  try {
+    await fs.copyFile(stack.composePath, `${stack.composePath}.bak`).catch(() => undefined);
+    await fs.writeFile(stack.composePath, out, "utf8");
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException | undefined)?.code;
+    if (code === "EACCES" || code === "EPERM" || code === "EROFS") {
+      throw new ServiceError(403, "The compose file is read-only from inside Home.", {
+        code: "permission_denied",
+        hint: "Mount its folder read-write (e.g. drop :ro on the /etc/dokploy volume) to edit startup settings.",
+      });
+    }
+    throw err;
+  }
+}
+
+/**
+ * Rename and/or update startup settings. Compose edits are written to disk;
+ * `apply: true` enqueues an `up` deployment so the container is recreated.
+ */
+export async function updateMinecraftServer(
+  id: string,
+  patch: z.infer<typeof updateMinecraftServerSchema>,
+  deps: MinecraftDeps = {},
+): Promise<{ server: MinecraftServer; deployment: DeploymentView | null }> {
+  const db = deps.db ?? getDb();
+  const { stack } = await minecraftStackOr404(id, db);
+  if (patch.name !== undefined) {
+    const trimmed = patch.name.trim();
+    if (trimmed.length < MIN_NAME || trimmed.length > MAX_NAME || !NAME_RE.test(trimmed)) {
+      throw new ServiceError(400, "Server names are 3–32 letters, numbers, spaces, dashes or underscores — starting and ending with a letter or number.", {
+        code: "invalid_name",
+        field: "name",
+      });
+    }
+    if (trimmed !== stack.name) await updateStack(stack.id, { name: trimmed }, { db, userId: deps.userId });
+  }
+  const startup: StartupPatch = {
+    ...(patch.jvmOpts !== undefined ? { jvmOpts: patch.jvmOpts } : {}),
+    ...(patch.aikarFlags !== undefined ? { aikarFlags: patch.aikarFlags } : {}),
+    ...(patch.command !== undefined ? { command: patch.command } : {}),
+  };
+  let deployment: DeploymentView | null = null;
+  if (startup.jvmOpts !== undefined || startup.aikarFlags !== undefined || startup.command !== undefined) {
+    await patchServerCompose(stack, startup);
+    await writeAudit(
+      { userId: deps.userId ?? null, action: "stack.compose.update", target: stack.name, details: { id: stack.id, keys: Object.keys(startup) } },
+      db,
+    );
+    if (patch.apply === true) {
+      deployment = toDeploymentView(await enqueueDeployment({ stackId: stack.id, trigger: "manual", action: "up" }));
+    }
+  }
+  return { server: await getMinecraftServer(id, deps), deployment };
+}
+
 /** Remove the server's stack (containers optional); managed files are deleted with it. */
 export async function deleteMinecraftServer(
   id: string,
@@ -1335,6 +1505,33 @@ export function resolveServerDataPath(dir: string, rel: string): string {
 
 /** Write a file under the server's data dir (creates parents). Returns the data-relative path. */
 async function writeServerFile(stack: Stack, project: Project, rel: string, data: Buffer, deps: MinecraftDeps): Promise<string> {
+  if (!stack.managed) {
+    // Adopted servers keep their data in a compose volume — reach it through
+    // the Files API's volume mounts instead of a managed stack dir.
+    const cleaned = safePackPath(rel);
+    if (!cleaned) {
+      throw new ServiceError(400, `"${rel}" isn't a path inside the server's data folder.`, {
+        code: "invalid_path",
+        field: "path",
+      });
+    }
+    const spec = await specFor(stack, undefined, deps.docker === undefined ? safeDocker() : deps.docker);
+    const seg = spec.serverDir?.split("/").filter(Boolean).pop();
+    if (!seg) {
+      throw new ServiceError(400, "This server's data folder can't be located in its compose file.", {
+        code: "no_files",
+        hint: "Point the stack's compose file at the server's data volume first.",
+      });
+    }
+    const target = `volumes/${seg}/${cleaned}`;
+    await writeFile(
+      { stack: stack.id },
+      target,
+      data,
+      { db: deps.db, docker: deps.docker ?? undefined, dataDir: deps.dataDir },
+    );
+    return cleaned;
+  }
   const dir = serverDataDir(stack, project, deps.dataDir);
   const abs = resolveServerDataPath(dir, rel);
   await fs.mkdir(path.dirname(abs), { recursive: true });
@@ -1371,6 +1568,16 @@ function modsUnsupportedError(spec: ServerSpec): ServiceError {
       });
 }
 
+/**
+ * The Modrinth game-version filter for a server: the pinned VERSION, or the
+ * newest released Minecraft version when the server runs "latest" — so mods
+ * auto-resolve to something that actually loads.
+ */
+async function modGameVersion(spec: ServerSpec, deps: MinecraftDeps): Promise<string | undefined> {
+  if (spec.version !== "latest") return spec.version;
+  return (await latestGameVersion(deps.modrinth)) ?? undefined;
+}
+
 export async function searchServerMods(
   id: string,
   query: string,
@@ -1387,7 +1594,7 @@ export async function searchServerMods(
       query,
       kind: cfg.kind,
       loaders: loadersForServerType(spec.type)?.loaders,
-      gameVersion: spec.version !== "latest" ? spec.version : undefined,
+      gameVersion: await modGameVersion(spec, deps),
       limit: opts.limit ?? 20,
       offset: opts.offset ?? 0,
     },
@@ -1407,7 +1614,7 @@ export async function installServerMod(id: string, projectId: string, deps: Mine
     {
       kind: cfg.kind,
       loaders: loadersForServerType(spec.type)!.loaders,
-      gameVersion: spec.version !== "latest" ? spec.version : undefined,
+      gameVersion: await modGameVersion(spec, deps),
     },
     deps.modrinth,
   );
