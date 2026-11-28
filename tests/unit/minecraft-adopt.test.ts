@@ -432,3 +432,45 @@ describe("adoptMinecraftServer", () => {
     });
   });
 });
+
+describe("typeFromListing", () => {
+  const listing = (base: string[], config: string[] = [], mods: string[] = []) => ({
+    base: new Set(base),
+    config: new Set(config),
+    mods: new Set(mods),
+  });
+
+  it("detects paper from paper configs and .paper dir", async () => {
+    const { typeFromListing } = await import("@/lib/minecraft/service");
+    expect(typeFromListing(listing(["server.jar", "plugins", "config"], ["paper-global.yml"]))).toBe("paper");
+    expect(typeFromListing(listing(["server.jar", ".paper", "plugins"]))).toBe("paper");
+    expect(typeFromListing(listing(["server.jar", "paper.yml"]))).toBe("paper");
+  });
+
+  it("detects purpur before paper (purpur keeps paper configs)", async () => {
+    const { typeFromListing } = await import("@/lib/minecraft/service");
+    expect(typeFromListing(listing(["server.jar", "config"], ["paper-global.yml", "purpur-global.yml"]))).toBe("purpur");
+    expect(typeFromListing(listing(["server.jar", "purpur.yml"]))).toBe("purpur");
+  });
+
+  it("detects fabric from launcher files, .fabric, or fabric mods", async () => {
+    const { typeFromListing } = await import("@/lib/minecraft/service");
+    expect(typeFromListing(listing(["server.jar", ".fabric", "mods"]))).toBe("fabric");
+    expect(typeFromListing(listing(["server.jar", "fabric-server-launcher.properties"]))).toBe("fabric");
+    expect(typeFromListing(listing(["server.jar", "mods"], [], ["fabric-api-0.97.jar"]))).toBe("fabric");
+  });
+
+  it("detects forge from fml.toml, forge jars, or the modern run.sh pair", async () => {
+    const { typeFromListing } = await import("@/lib/minecraft/service");
+    expect(typeFromListing(listing(["server.jar", "fml.toml", "mods"]))).toBe("forge");
+    expect(typeFromListing(listing(["forge-1.20.1.jar", "mods"]))).toBe("forge");
+    expect(typeFromListing(listing(["run.sh", "user_jvm_args.txt", "libraries"]))).toBe("forge");
+  });
+
+  it("returns null for vanilla and unrecognized layouts", async () => {
+    const { typeFromListing } = await import("@/lib/minecraft/service");
+    expect(typeFromListing(listing(["server.jar", "server.properties", "eula.txt", "logs", "world"]))).toBeNull();
+    // spigot/bukkit have no enum — do not mislabel them as paper
+    expect(typeFromListing(listing(["server.jar", "spigot.yml", "bukkit.yml", "plugins"]))).toBeNull();
+  });
+});

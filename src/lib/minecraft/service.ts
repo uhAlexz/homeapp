@@ -13,6 +13,7 @@ import type {
   MinecraftServerType,
   Player,
 } from "@/lib/adapters/minecraft";
+import { DEFAULT_HELPER_IMAGE } from "@/lib/backups/config";
 import { createBackup } from "@/lib/backups/service";
 import { parseCompose } from "@/lib/compose/parse";
 import type { ComposeRunner } from "@/lib/compose/runner";
@@ -316,6 +317,157 @@ function specFromContainers(mine: ContainerSummary[]): ServerSpec {
   };
 }
 
+// ---------------------------------------------------------------------------
+// Server-type probing (adopted servers)
+//
+// Pterodactyl-style and hand-rolled composes run a plain JDK + server.jar with
+// no TYPE env to read. The only reliable signal left is the on-disk layout:
+// paper writes paper configs under config/, fabric leaves .fabric + a launcher
+// jar, forge leaves fml.toml/user_jvm_args.txt. Running containers get probed
+// via `docker exec ls`; stopped ones via a throwaway helper mounted on the
+// compose volume source.
+// ---------------------------------------------------------------------------
+
+const SERVER_DIR_CANDIDATES = ["/home/container", "/data", "/server", "/minecraft"];
+const SAFE_DIR = /^[a-zA-Z0-9_./-]{1,200}$/;
+const PROBE_HELPER_IMAGE = (process.env.HOME_BACKUP_IMAGE ?? "").trim() || DEFAULT_HELPER_IMAGE;
+
+interface ServerListing {
+  base: Set<string>;
+  config: Set<string>;
+  mods: Set<string>;
+}
+
+const probeScript = (dir: string) =>
+  `[ -d "${dir}" ] || exit 0; ls -A "${dir}"; echo "@@"; ls -A "${dir}/config" 2>/dev/null; echo "@@"; ls -A "${dir}/mods" 2>/dev/null`;
+
+function parseListing(output: string): ServerListing {
+  const toSet = (s: string | undefined) =>
+    new Set((s ?? "").split("\n").map((l) => l.trim()).filter((l) => l.length > 0));
+  const [base, config, mods] = output.split(/^@@$/m);
+  return { base: toSet(base), config: toSet(config), mods: toSet(mods) };
+}
+
+/** True when the listing contains the files every MC server dir grows. */
+function looksLikeServerDir(l: ServerListing): boolean {
+  return [
+    "server.jar",
+    "server.properties",
+    "eula.txt",
+    "logs",
+    "world",
+    "plugins",
+    "mods",
+    "config",
+    "libraries",
+    "versions",
+  ].some((n) => l.base.has(n));
+}
+
+export function typeFromListing(l: ServerListing): MinecraftServerType | null {
+  const anyMatch = (set: Set<string>, re: RegExp) => [...set].some((n) => re.test(n));
+  // Purpur keeps paper configs — check it first.
+  if (l.base.has("purpur.yml") || anyMatch(l.config, /^purpur.*\.yml$/i)) return "purpur";
+  if (l.base.has("paper.yml") || l.base.has(".paper") || anyMatch(l.config, /^paper.*\.yml$/i)) return "paper";
+  if (
+    l.base.has(".fabric") ||
+    l.base.has("fabric-server-launcher.properties") ||
+    l.base.has("fabric-server-launch.jar") ||
+    l.base.has("fabric_loader_dependencies.json") ||
+    anyMatch(l.base, /^fabric.*(loader|installer).*\.jar$/i) ||
+    anyMatch(l.mods, /fabric/i)
+  ) {
+    return "fabric";
+  }
+  if (
+    l.base.has("fml.toml") ||
+    anyMatch(l.base, /^forge.*\.jar$/i) ||
+    anyMatch(l.mods, /forge/i) ||
+    (l.base.has("run.sh") && l.base.has("user_jvm_args.txt"))
+  ) {
+    return "forge";
+  }
+  return null;
+}
+
+/** Detected type per probe target — files don't churn, so 5 minutes is safe. */
+const probeCache = new Map<string, { at: number; type: MinecraftServerType | null }>();
+const PROBE_CACHE_TTL_MS = 300_000;
+
+function cachedProbeType(key: string): MinecraftServerType | null | undefined {
+  const hit = probeCache.get(key);
+  if (hit && Date.now() - hit.at < PROBE_CACHE_TTL_MS) return hit.type;
+  probeCache.delete(key);
+  return undefined;
+}
+
+async function probeViaExec(docker: DockerClient, containerId: string, dir: string): Promise<ServerListing | null> {
+  const res = await docker
+    .execInContainer(containerId, ["sh", "-c", probeScript(dir)], { timeoutMs: 5_000 })
+    .catch(() => null);
+  return res && res.exitCode === 0 ? parseListing(res.output) : null;
+}
+
+async function probeViaBind(
+  docker: DockerClient,
+  mount: { source: string; type: "bind" | "volume" },
+): Promise<ServerListing | null> {
+  const res = await docker
+    .runEphemeral({
+      image: PROBE_HELPER_IMAGE,
+      cmd: ["sh", "-c", probeScript("/d")],
+      mounts: [{ source: mount.source, target: "/d", type: mount.type, readOnly: true }],
+      timeoutMs: 45_000,
+    })
+    .catch(() => null);
+  return res ? parseListing(res.output) : null;
+}
+
+/**
+ * Detect the server type from on-disk files. Tries the running container's
+ * volume-target dirs first; for stopped servers probes each compose volume
+ * source through a helper container. Returns null when nothing classifies.
+ */
+async function probeServerType(
+  docker: DockerClient,
+  running: ContainerSummary | undefined,
+  volumes: { target: string; source?: string; type: "volume" | "bind" | "tmpfs" }[],
+): Promise<MinecraftServerType | null> {
+  if (running) {
+    const dirs = [
+      ...volumes.map((v) => v.target),
+      ...SERVER_DIR_CANDIDATES,
+    ].filter((d, i, all) => SAFE_DIR.test(d) && all.indexOf(d) === i);
+    for (const dir of dirs) {
+      const cacheKey = `exec:${running.id}:${dir}`;
+      const hit = cachedProbeType(cacheKey);
+      if (hit !== undefined) {
+        if (hit !== null) return hit;
+        continue;
+      }
+      const l = await probeViaExec(docker, running.id, dir);
+      const type = l && looksLikeServerDir(l) ? typeFromListing(l) : null;
+      probeCache.set(cacheKey, { at: Date.now(), type });
+      if (l && looksLikeServerDir(l)) return type;
+    }
+    return null;
+  }
+  for (const v of volumes) {
+    if (!v.source || v.type === "tmpfs") continue;
+    const cacheKey = `bind:${v.source}`;
+    const hit = cachedProbeType(cacheKey);
+    if (hit !== undefined) {
+      if (hit !== null) return hit;
+      continue;
+    }
+    const l = await probeViaBind(docker, { source: v.source, type: v.type });
+    const type = l && looksLikeServerDir(l) ? typeFromListing(l) : null;
+    probeCache.set(cacheKey, { at: Date.now(), type });
+    if (l && looksLikeServerDir(l)) return type;
+  }
+  return null;
+}
+
 function parseMemoryMb(raw: string | undefined): number | null {
   if (!raw) return null;
   const m = /^(\d+(?:\.\d+)?)\s*([MG])B?$/i.exec(raw.trim());
@@ -330,14 +482,31 @@ function parseMaxPlayers(raw: string | undefined): number | null {
   return Number.isInteger(n) && n > 0 ? n : null;
 }
 
-async function specFor(stack: Stack, containers?: ContainerSummary[]): Promise<ServerSpec> {
-  const fallback = () => (containers && containers.length > 0 ? specFromContainers(containers) : DEFAULT_SPEC);
-  if (!stack.composePath) return fallback();
-  const text = await fs.readFile(stack.composePath, "utf8").catch(() => null);
-  if (text === null) return fallback();
-  const parsed = parseCompose(text);
-  if (!parsed.ok || parsed.model.services.length === 0) return fallback();
-  const svc = parsed.model.services[0];
+async function specFor(
+  stack: Stack,
+  containers?: ContainerSummary[],
+  docker?: DockerClient | null,
+): Promise<ServerSpec> {
+  const running = (containers ?? []).find((c) => c.state === "running");
+  const probeType = async (
+    type: MinecraftServerType,
+    edition: MinecraftEdition,
+    volumes: { target: string; source?: string; type: "volume" | "bind" | "tmpfs" }[],
+  ): Promise<MinecraftServerType> => {
+    // No TYPE env → read the on-disk layout (adopted Pterodactyl/plain-java
+    // servers). Only when the stack is bound to a server we can see.
+    if (type !== "vanilla" || edition !== "java" || !docker || docker.mode === "demo") return type;
+    const probed = await probeServerType(docker, running, volumes).catch(() => null);
+    return probed ?? type;
+  };
+
+  const text = stack.composePath ? await fs.readFile(stack.composePath, "utf8").catch(() => null) : null;
+  const parsed = text !== null ? parseCompose(text) : null;
+  const svc = parsed?.ok && parsed.model.services.length > 0 ? parsed.model.services[0] : null;
+  if (!svc) {
+    const base = containers && containers.length > 0 ? specFromContainers(containers) : DEFAULT_SPEC;
+    return { ...base, type: await probeType(base.type, base.edition, []) };
+  }
   const env = svc.environment;
   const bedrock = (svc.image ?? "").includes("minecraft-bedrock-server");
   const edition: MinecraftEdition = bedrock ? "bedrock" : "java";
@@ -351,7 +520,7 @@ async function specFor(stack: Stack, containers?: ContainerSummary[]): Promise<S
   const published = svc.ports.find((p) => p.published !== undefined)?.published;
   return {
     edition,
-    type,
+    type: await probeType(type, edition, svc.volumes),
     version,
     port: published ?? DEFAULT_PORT[edition],
     memoryMb: parseMemoryMb(env.MEMORY) ?? (edition === "java" ? DEFAULT_MEMORY_MB : 0),
@@ -426,7 +595,7 @@ async function toServerView(
   docker: DockerClient | null,
 ): Promise<MinecraftServer> {
   const mine = stackContainers(stack, containers);
-  const spec = await specFor(stack, mine);
+  const spec = await specFor(stack, mine, docker);
   const running = mine.find((c) => c.state === "running");
   const status = statusFor(mine, deploying);
   const players = status === "running" ? await playersFor(spec, stack, mine, docker) : { online: 0, max: spec.maxPlayers ?? (spec.edition === "bedrock" ? 10 : 20) };
@@ -508,7 +677,7 @@ export async function createMinecraftServer(
   // from the bound containers, so a new server can't steal the same host port.
   const containers = docker ? await docker.listContainers().catch(() => []) : [];
   for (const s of existing) {
-    const spec = await specFor(s, stackContainers(s, containers));
+    const spec = await specFor(s, stackContainers(s, containers), docker);
     if (spec.port === port) {
       throw new ServiceError(409, `Port ${port} is already used by ${s.name}.`, {
         code: "port_in_use",
@@ -1008,7 +1177,7 @@ export async function sendMinecraftCommand(id: string, raw: string, deps: Minecr
   const { stack } = await minecraftStackOr404(id, db);
   const docker = deps.docker === undefined ? safeDocker() : deps.docker;
   const containers = docker ? await docker.listContainers().catch(() => []) : [];
-  const spec = await specFor(stack, stackContainers(stack, containers));
+  const spec = await specFor(stack, stackContainers(stack, containers), docker);
   if (spec.edition === "bedrock") {
     throw new ServiceError(400, "Bedrock servers don't have a console.", {
       code: "bedrock_console",
@@ -1060,7 +1229,7 @@ export async function listMinecraftPlayers(id: string, deps: MinecraftDeps = {})
     return [];
   }
   const mine = stackContainers(stack, containers);
-  const spec = await specFor(stack, mine);
+  const spec = await specFor(stack, mine, docker);
   const running = mine.find((c) => c.state === "running");
   if (!running) return [];
 
@@ -1210,7 +1379,7 @@ export async function searchServerMods(
 ): Promise<ModSearchResult> {
   const db = deps.db ?? getDb();
   const { stack } = await minecraftStackOr404(id, db);
-  const spec = await specFor(stack);
+  const spec = await specFor(stack, undefined, deps.docker === undefined ? safeDocker() : deps.docker);
   const cfg = modDirFor(spec);
   if (!cfg) throw modsUnsupportedError(spec);
   return searchModrinth(
@@ -1230,7 +1399,7 @@ export async function searchServerMods(
 export async function installServerMod(id: string, projectId: string, deps: MinecraftDeps = {}) {
   const db = deps.db ?? getDb();
   const { stack, project } = await minecraftStackOr404(id, db);
-  const spec = await specFor(stack);
+  const spec = await specFor(stack, undefined, deps.docker === undefined ? safeDocker() : deps.docker);
   const cfg = modDirFor(spec);
   if (!cfg) throw modsUnsupportedError(spec);
   const file = await fetchModFile(
@@ -1327,7 +1496,7 @@ async function downloadPackFile(
 export async function importMinecraftPack(id: string, buf: Buffer, deps: MinecraftDeps = {}): Promise<PackImportResult> {
   const db = deps.db ?? getDb();
   const { stack, project } = await minecraftStackOr404(id, db);
-  const spec = await specFor(stack);
+  const spec = await specFor(stack, undefined, deps.docker === undefined ? safeDocker() : deps.docker);
   if (spec.edition === "bedrock") {
     throw new ServiceError(400, "Modpacks are a Java-edition feature — this is a Bedrock server.", {
       code: "bedrock_pack",
