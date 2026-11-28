@@ -54,6 +54,8 @@ COPY --from=build /app/.next/standalone ./
 COPY --from=build /app/.next/static ./.next/static
 COPY --from=build /app/public ./public
 COPY --from=build /app/drizzle ./drizzle
+# The `home` admin CLI (host wrappers docker-exec `node /app/cli/home.mjs`).
+COPY cli ./cli
 
 VOLUME ["/data"]
 EXPOSE 3000

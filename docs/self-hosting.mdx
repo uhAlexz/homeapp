@@ -68,6 +68,26 @@ git, Minecraft) always work — they live inside `HOME_DATA_DIR`.
   </Card>
 </CardGroup>
 
+## The `home` CLI
+
+The installer drops a `home` command on the host (`/usr/local/bin`, or
+`~/.local/bin`) — a wrapper that docker-execs `node /app/cli/home.mjs`
+inside the container, so it runs where the database and native modules
+live. It works even when the app is down.
+
+```bash
+home status              # instance + data-dir summary
+home reset-password      # admin password reset (prompt / --password / generated)
+home logout              # revoke all sessions
+home passkeys clear      # wipe passkeys — recovery when that's what's lost
+home mcp-token           # show the MCP bearer token
+home reset               # factory reset (deletes home.db, asks to confirm)
+```
+
+Single-user by design — one admin account. The CLI's authentication is
+filesystem access to `HOME_DATA_DIR`; anyone who can read it already owns
+the instance.
+
 ## Suggested hardening
 
 1. Serve Home over **Tailscale** (`tailscale serve`) or a reverse proxy with

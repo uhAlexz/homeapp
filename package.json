@@ -2,6 +2,9 @@
   "name": "home",
   "version": "0.1.0",
   "private": true,
+  "bin": {
+    "home": "cli/home.mjs"
+  },
   "scripts": {
     "dev": "next dev",
     "build": "next build",

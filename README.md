@@ -13,7 +13,7 @@ Drizzle · dockerode · no external services required.
 ## Install
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/<owner>/home/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/uhAlexz/homeapp/main/install.sh | bash
 ```
 
 The script checks Docker + the Compose plugin, clones this repo into `./home`,
@@ -83,6 +83,26 @@ account and walks through Docker, customization and services.
 | `HOME_SECURE_COOKIES` | auto | Force `Secure` on cookies (auto when behind HTTPS) |
 | `HOME_MCP_TOKEN` | — | Bearer token for the MCP endpoint |
 | `HOME_DEMO_MODE` | — | `true` = in-memory mock Docker with fixtures, no socket needed |
+
+## The `home` CLI
+
+On-machine admin tasks — works even when the web app is down, because it
+operates on the data directory directly. The installer drops a `home`
+wrapper on the host (`docker exec` into the container); with a plain npm
+install, `npm link` or `npm i -g .` exposes the same command.
+
+```bash
+home status              # instance + data-dir summary
+home reset-password      # new admin password (prompt, --password, or generated)
+home logout              # revoke every session
+home passkeys clear      # remove all passkeys (lockout recovery)
+home mcp-token           # show the configured MCP bearer token
+home reset               # factory reset: delete home.db, re-onboard on next boot
+home help
+```
+
+Authentication is filesystem access — anyone who can read `HOME_DATA_DIR`
+already owns the instance. Single-user by design: one admin, one account.
 
 ## Data & upgrading
 

@@ -25,6 +25,10 @@ SQLite (better-sqlite3) + Drizzle, dockerode, Vitest, Playwright.
   `deploy/engine.ts`, `stacks/service.ts`, `templates/` (catalog, variables, snapshot — refresh with
   `node scripts/fetch-template-snapshot.mjs`), `integrations/` (verify, service), `api/http.ts` (route helpers),
   `src/instrumentation.ts` (boot: recover deployments, start scheduler), `GET /api/health` (no auth).
+- Admin CLI: `cli/home.mjs` (plain Node ESM + better-sqlite3, works directly on `HOME_DATA_DIR` — no app needed).
+  `home status|reset-password|logout|passkeys clear|mcp-token|reset|version`. Shipped in the image at `/app/cli/`;
+  install.sh writes a host `home` wrapper that docker-execs in; `package.json` `bin` exposes it for npm installs.
+  Scrypt params must stay in sync with `src/lib/auth/password.ts`.
 
 ## Architecture
 ```

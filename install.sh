@@ -2,19 +2,19 @@
 # Home — "There's nothing like Home."
 # One-line installer: builds the image from source and starts Home via Docker Compose.
 #
-#   curl -fsSL https://raw.githubusercontent.com/<owner>/home/main/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/uhAlexz/homeapp/main/install.sh | bash
 #
 # Options (env vars):
 #   HOME_INSTALL_DIR   install location           (default: ~/home)
 #   HOME_PORT          host port                  (default: 3000)
 #   HOME_REPO          git repo URL               (default: this repo's URL)
 #   HOME_REF           git ref to build           (default: main)
-#   HOME_IMAGE         prebuilt image to use      (skip build, e.g. ghcr.io/<owner>/home:latest)
+#   HOME_IMAGE         prebuilt image to use      (skip build, e.g. ghcr.io/uhAlexz/homeapp:latest)
 set -euo pipefail
 
 INSTALL_DIR="${HOME_INSTALL_DIR:-$HOME/home}"
 PORT="${HOME_PORT:-3000}"
-REPO="${HOME_REPO:-https://github.com/<owner>/home.git}"
+REPO="${HOME_REPO:-https://github.com/uhAlexz/homeapp.git}"
 REF="${HOME_REF:-main}"
 IMAGE="${HOME_IMAGE:-}"
 
@@ -89,6 +89,26 @@ docker compose up -d --build
 
 ok "Home is up"
 
+# ── `home` CLI wrapper ───────────────────────────────────────────────────────
+# Execs into the container so the CLI runs where better-sqlite3 + /data live.
+CLI_WRAPPER='#!/usr/bin/env bash
+# home — admin CLI for Home (docker-exec wrapper; the real CLI is in the image)
+FLAGS="-i"; [ -t 0 ] && [ -t 1 ] && FLAGS="-it"
+exec docker exec "$FLAGS" home node /app/cli/home.mjs "$@"'
+CLI_DIR=""
+if [ -w /usr/local/bin ]; then
+  CLI_DIR=/usr/local/bin
+else
+  mkdir -p "$HOME/.local/bin" && CLI_DIR="$HOME/.local/bin"
+fi
+printf '%s\n' "$CLI_WRAPPER" > "$CLI_DIR/home"
+chmod +x "$CLI_DIR/home"
+if [ "$CLI_DIR" = /usr/local/bin ] || [[ ":$PATH:" == *":$CLI_DIR:"* ]]; then
+  ok "\`home\` CLI installed"
+else
+  ok "\`home\` CLI installed to $CLI_DIR — add it to PATH to use it everywhere"
+fi
+
 HOST_IP=$(hostname -I 2>/dev/null | awk '{print $1}')
 echo
 say "Open Home at:"
@@ -98,6 +118,9 @@ echo
 echo "First visit runs the setup wizard — create your admin account there."
 echo
 echo "Manage:"
+echo "    home status                                        # instance summary"
+echo "    home reset-password                                # reset the admin password"
+echo "    home help                                          # all CLI commands"
 echo "    docker compose -f $INSTALL_DIR/compose.yaml logs -f    # logs"
 echo "    docker compose -f $INSTALL_DIR/compose.yaml pull && docker compose -f $INSTALL_DIR/compose.yaml up -d   # update"
 echo

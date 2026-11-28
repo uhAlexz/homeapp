@@ -49,9 +49,20 @@ the same service via Tailscale/Cloudflare which share the binding.
 ## Locked out of sign-in
 
 Login rate limiting shows a countdown — wait it out. Forgotten password:
-there's no reset flow yet (single user). Wipe `data/home.db` + `secret.key`
-to factory-reset (loses all settings and integrations), or restore a
-`data/` backup.
+use the CLI on the host — it works on the data dir directly, no running app
+needed:
+
+```bash
+home reset-password            # prompts for a new password
+home reset-password --password <pw>
+home passkeys clear            # wipe passkeys (if that's what's lost)
+home reset                     # factory reset: delete home.db, re-onboard
+```
+
+The installer puts `home` in `/usr/local/bin` (or `~/.local/bin`); it's a
+wrapper around `docker exec home node /app/cli/home.mjs`. Anyone who can
+read `HOME_DATA_DIR` already owns the instance — the CLI is just the
+official door.
 
 ## Debugging
 
