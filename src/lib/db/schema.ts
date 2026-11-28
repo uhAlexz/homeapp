@@ -35,6 +35,8 @@ export const instanceSettings = sqliteTable("instance_settings", {
   logoFile: text("logo_file"),
   loginBackground: text("login_background").notNull().default("preset:graphite"),
   loginMessage: text("login_message").notNull().default(""),
+  /** Home app-grid prefs: {order: project-slug[], tint: 'mono'|'color', iconSize: 'sm'|'md'|'lg', widgets: string[]}. */
+  gridPrefs: text("grid_prefs", { mode: "json" }).$type<Record<string, unknown>>(),
   onboardedAt: integer("onboarded_at", { mode: "timestamp_ms" }),
   updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
 });
@@ -282,6 +284,71 @@ export const backups = sqliteTable(
   (t) => [index("backups_stack_started_idx").on(t.stackId, t.startedAt)],
 );
 
+export const NOTIFICATION_CHANNEL_KINDS = ["discord", "webhook", "ntfy"] as const;
+export type NotificationChannelKind = (typeof NOTIFICATION_CHANNEL_KINDS)[number];
+
+/** Outbound alert destinations (Discord webhook, generic webhook, ntfy topic). */
+export const notificationChannels = sqliteTable("notification_channels", {
+  id: text("id").primaryKey(),
+  kind: text("kind", { enum: NOTIFICATION_CHANNEL_KINDS }).notNull(),
+  name: text("name").notNull(),
+  /** kind-specific fields: {url} for discord/webhook, {baseUrl, topic, token?} for ntfy. Secrets encrypted. */
+  config: text("config", { mode: "json" }).$type<Record<string, string>>().notNull(),
+  enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+  lastStatus: text("last_status", { enum: ["ok", "error"] }),
+  lastError: text("last_error"),
+  createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+});
+
+export const NOTIFICATION_KINDS = [
+  "deployment.success",
+  "deployment.failed",
+  "backup.success",
+  "backup.failed",
+  "schedule.failed",
+  "domain.error",
+  "update.available",
+  "info",
+] as const;
+export type NotificationKind = (typeof NOTIFICATION_KINDS)[number];
+
+/** One row per notable event — feeds the bell/feed UI and outbound dispatch. */
+export const notificationEvents = sqliteTable(
+  "notification_events",
+  {
+    id: text("id").primaryKey(),
+    kind: text("kind", { enum: NOTIFICATION_KINDS }).notNull(),
+    title: text("title").notNull(),
+    body: text("body"),
+    /** e.g. "media/jellyfin" — human-readable subject. */
+    target: text("target"),
+    href: text("href"),
+    read: integer("read", { mode: "boolean" }).notNull().default(false),
+    dispatched: integer("dispatched", { mode: "boolean" }).notNull().default(false),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (t) => [index("notification_events_created_idx").on(t.createdAt)],
+);
+
+export const webauthnCredentials = sqliteTable(
+  "webauthn_credentials",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    /** base64url credential id — unique per authenticator. */
+    credentialId: text("credential_id").notNull().unique(),
+    publicKey: text("public_key").notNull(),
+    counter: integer("counter").notNull().default(0),
+    transports: text("transports", { mode: "json" }).$type<string[]>(),
+    name: text("name").notNull(),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+    lastUsedAt: integer("last_used_at", { mode: "timestamp_ms" }),
+  },
+  (t) => [index("webauthn_user_idx").on(t.userId)],
+);
+
 export type User = typeof users.$inferSelect;
 export type Session = typeof sessions.$inferSelect;
 export type InstanceSettings = typeof instanceSettings.$inferSelect;
@@ -295,3 +362,6 @@ export type Domain = typeof domains.$inferSelect;
 export type Schedule = typeof schedules.$inferSelect;
 export type ScheduleRun = typeof scheduleRuns.$inferSelect;
 export type Backup = typeof backups.$inferSelect;
+export type NotificationChannel = typeof notificationChannels.$inferSelect;
+export type NotificationEvent = typeof notificationEvents.$inferSelect;
+export type WebauthnCredential = typeof webauthnCredentials.$inferSelect;

@@ -314,6 +314,28 @@ for console + `list` for players. Module page `/modules/minecraft`: server cards
 create dialog (name/edition/type/version/memory), start/stop/restart via stack actions, console box, backup button
 (reuses backups engine on the stack's volumes). Demo mode: fixture servers + mock rcon output.
 
+### Phase 5 design (polish)
+
+**Files API** (shared contract — Files owns it, Minecraft reuses it):
+`GET /api/files/list?stack=<id>&path=<rel>` → `{entries:[{name,type:'file'|'dir',bytes,mtime}]}` ·
+`GET /api/files/read?stack=<id>&path=<rel>` → `{content}` text ≤256 KB ·
+`PUT /api/files/write` `{stack,path,content}` · `POST /api/files/mkdir` `{stack,path,name}` ·
+`DELETE /api/files` `{stack,path}` · `POST /api/files/upload?stack=&dir=` multipart.
+Sources: `managed` stacks → fs under `managedStackDir` (path must resolve inside, `path.resolve` + prefix check);
+volumes/containers → ephemeral alpine container (list via `ls`, read via `cat`, write via `tee` — same helper as backups).
+
+**Notifications**: `notification_events` rows feed the topbar bell + `/settings/notifications` feed; dispatch to
+`notification_channels` (discord embed, generic webhook POST, ntfy publish). `notify(db,kind,title,{body,target,href})`
+in `src/lib/notifications/` — engines call it on deploy finish, backup finish, schedule failure, domain check error,
+update-available detection.
+
+**Passkeys**: `@simplewebauthn/server`+`browser`; `webauthn_credentials` table; registration in
+Settings→Account, assertion on login ("Sign in with a passkey"), quick sign-in tile (username prefilled,
+password field only). rpID = request host, origin = request origin (works on any hostname).
+
+**App grid**: `instance_settings.gridPrefs` json `{order, tint, iconSize, widgets}` — icon drag reorder,
+mono/color tint toggle, open-app-vs-details click behavior setting.
+
 ### Shipping Home itself
 `Dockerfile` (node:22-bookworm-slim + docker CLI + compose plugin, standalone output, `HOME_DATA_DIR=/data`, healthcheck)
 and an example `compose.yaml` mounting `/var/run/docker.sock` and `./data:/data`.
