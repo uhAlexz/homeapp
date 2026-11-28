@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { asc, eq } from "drizzle-orm";
@@ -6,6 +6,7 @@ import { z } from "zod";
 import type {
   CreateServerInput,
   MinecraftBackup,
+  MinecraftCandidate,
   MinecraftEdition,
   MinecraftServer,
   MinecraftServerStatus,
@@ -17,10 +18,11 @@ import { parseCompose } from "@/lib/compose/parse";
 import type { ComposeRunner } from "@/lib/compose/runner";
 import { writeAudit } from "@/lib/db/audit";
 import { getDb, type Db } from "@/lib/db/client";
-import { projects, stacks, type Project, type Stack } from "@/lib/db/schema";
+import { deployments, projects, stacks, type Deployment, type Project, type Stack } from "@/lib/db/schema";
 import {
   enqueueDeployment,
   isDeploymentActive,
+  serializeDeploymentError,
   toDeploymentView,
   type DeployAction,
   type DeploymentView,
@@ -29,7 +31,7 @@ import { getDocker } from "@/lib/docker";
 import type { ContainerSummary, DockerClient } from "@/lib/docker/types";
 import { workloadKey } from "@/lib/docker/types";
 import { ServiceError } from "@/lib/errors";
-import { latestDeploymentRows } from "@/lib/projects/service";
+import { inspectComposeFile, latestDeploymentRows } from "@/lib/projects/service";
 import {
   createProject,
   createStack,
@@ -265,6 +267,55 @@ const DEFAULT_SPEC: ServerSpec = {
   maxPlayers: null,
 };
 
+/**
+ * Containers bound to a server stack: by workload key (compose project label /
+ * swarm service name), or — for adopted standalone containers, which carry no
+ * labels — by container name equal to the stack's composeProject.
+ */
+function stackContainers(stack: Pick<Stack, "composeProject">, containers: ContainerSummary[]): ContainerSummary[] {
+  return containers.filter((c) => {
+    const key = workloadKey(c);
+    if (key) return key === stack.composeProject;
+    return c.name === stack.composeProject;
+  });
+}
+
+/** Game-port hint from a container's published/exposed ports (Java first — a dual-stack Geyser still reports Java). */
+function portHint(c: ContainerSummary): { edition: MinecraftEdition; port: number } | null {
+  const hit = (want: number) => (c.ports ?? []).find((p) => p.privatePort === want || p.publicPort === want);
+  const java = hit(DEFAULT_PORT.java);
+  if (java) return { edition: "java", port: java.publicPort ?? java.privatePort };
+  const bedrock = hit(DEFAULT_PORT.bedrock);
+  if (bedrock) return { edition: "bedrock", port: bedrock.publicPort ?? bedrock.privatePort };
+  return null;
+}
+
+/** Edition guess from the image reference (itzg/minecraft-bedrock-server → bedrock). */
+function imageEdition(image: string): MinecraftEdition | null {
+  if (!/minecraft/i.test(image)) return null;
+  return /bedrock/i.test(image) ? "bedrock" : "java";
+}
+
+/**
+ * Best-effort spec for servers whose compose file Home can't read (adopted
+ * stacks, or none exists): edition + port come from the bound containers,
+ * everything else defaults.
+ */
+function specFromContainers(mine: ContainerSummary[]): ServerSpec {
+  const primary =
+    mine.find((c) => imageEdition(c.image) !== null) ?? mine.find((c) => portHint(c) !== null) ?? mine[0];
+  const edition = (primary ? imageEdition(primary.image) ?? portHint(primary)?.edition ?? null : null) ?? "java";
+  const port = primary ? portHint(primary)?.port ?? DEFAULT_PORT[edition] : DEFAULT_PORT[edition];
+  return {
+    edition,
+    type: edition === "bedrock" ? "bedrock" : "vanilla",
+    version: "latest",
+    port,
+    memoryMb: edition === "java" ? DEFAULT_MEMORY_MB : 0,
+    maxPlayers: null,
+  };
+}
+
 function parseMemoryMb(raw: string | undefined): number | null {
   if (!raw) return null;
   const m = /^(\d+(?:\.\d+)?)\s*([MG])B?$/i.exec(raw.trim());
@@ -279,12 +330,13 @@ function parseMaxPlayers(raw: string | undefined): number | null {
   return Number.isInteger(n) && n > 0 ? n : null;
 }
 
-async function specFor(stack: Stack): Promise<ServerSpec> {
-  if (!stack.composePath) return DEFAULT_SPEC;
+async function specFor(stack: Stack, containers?: ContainerSummary[]): Promise<ServerSpec> {
+  const fallback = () => (containers && containers.length > 0 ? specFromContainers(containers) : DEFAULT_SPEC);
+  if (!stack.composePath) return fallback();
   const text = await fs.readFile(stack.composePath, "utf8").catch(() => null);
-  if (text === null) return DEFAULT_SPEC;
+  if (text === null) return fallback();
   const parsed = parseCompose(text);
-  if (!parsed.ok || parsed.model.services.length === 0) return DEFAULT_SPEC;
+  if (!parsed.ok || parsed.model.services.length === 0) return fallback();
   const svc = parsed.model.services[0];
   const env = svc.environment;
   const bedrock = (svc.image ?? "").includes("minecraft-bedrock-server");
@@ -373,8 +425,8 @@ async function toServerView(
   deploying: boolean,
   docker: DockerClient | null,
 ): Promise<MinecraftServer> {
-  const spec = await specFor(stack);
-  const mine = containers.filter((c) => workloadKey(c) === stack.composeProject);
+  const mine = stackContainers(stack, containers);
+  const spec = await specFor(stack, mine);
   const running = mine.find((c) => c.state === "running");
   const status = statusFor(mine, deploying);
   const players = status === "running" ? await playersFor(spec, stack, mine, docker) : { online: 0, max: spec.maxPlayers ?? (spec.edition === "bedrock" ? 10 : 20) };
@@ -452,8 +504,11 @@ export async function createMinecraftServer(
 
   const port = clean.port ?? DEFAULT_PORT[clean.edition];
   const existing = await minecraftStacks(db, project);
+  // Adopted servers may not have a readable compose file — their port comes
+  // from the bound containers, so a new server can't steal the same host port.
+  const containers = docker ? await docker.listContainers().catch(() => []) : [];
   for (const s of existing) {
-    const spec = await specFor(s);
+    const spec = await specFor(s, stackContainers(s, containers));
     if (spec.port === port) {
       throw new ServiceError(409, `Port ${port} is already used by ${s.name}.`, {
         code: "port_in_use",
@@ -495,6 +550,11 @@ export async function runMinecraftAction(
 ): Promise<DeploymentView> {
   const db = deps.db ?? getDb();
   const { stack } = await minecraftStackOr404(id, db);
+  if (!stack.composePath) {
+    // Adopted workload with no compose file Home can read: act on its
+    // containers directly (never removed — a "stop" stays a docker stop).
+    return runDirectContainerAction(stack, action, db, deps);
+  }
   const deployment = await enqueueDeployment(
     { stackId: stack.id, trigger: "manual", action: ACTION_TO_DEPLOY[action] },
     { db, dataDir: deps.dataDir, runner: deps.runner },
@@ -504,6 +564,82 @@ export async function runMinecraftAction(
     db,
   );
   return toDeploymentView(deployment);
+}
+
+const ACTION_VERB: Record<MinecraftAction, string> = { start: "Started", stop: "Stopped", restart: "Restarted" };
+
+/**
+ * Start/stop/restart for adopted stacks with no readable compose file: plain
+ * docker actions on the bound containers — never a compose down, so the user's
+ * containers are stopped, not removed. Recorded as a finished deployment row
+ * so it still appears in the project's history.
+ */
+async function runDirectContainerAction(
+  stack: Stack,
+  action: MinecraftAction,
+  db: Db,
+  deps: MinecraftDeps,
+): Promise<DeploymentView> {
+  const docker = deps.docker === undefined ? safeDocker() : deps.docker;
+  if (!docker) {
+    throw new ServiceError(502, "Home can't reach Docker right now.", { code: "docker_unreachable" });
+  }
+  let containers: ContainerSummary[];
+  try {
+    containers = await docker.listContainers();
+  } catch (err) {
+    throw new ServiceError(502, "Home can't reach Docker right now.", {
+      code: "docker_unreachable",
+      hint: err instanceof Error ? err.message : undefined,
+    });
+  }
+  const mine = stackContainers(stack, containers);
+  if (mine.length === 0) {
+    throw new ServiceError(409, `${stack.name} has no containers anymore.`, {
+      code: "no_containers",
+      hint: "Its container may have been removed or renamed — check Docker, then adopt it again or delete this record.",
+    });
+  }
+  const failures: string[] = [];
+  for (const c of mine) {
+    try {
+      await docker[action](c.id);
+    } catch (err) {
+      failures.push(`${c.name}: ${err instanceof Error ? err.message : "Docker request failed"}`);
+    }
+  }
+  const ok = failures.length === 0;
+  const now = new Date();
+  const row: Deployment = {
+    id: randomUUID(),
+    stackId: stack.id,
+    status: ok ? "success" : "failed",
+    trigger: "manual",
+    commitSha: null,
+    commitMessage: null,
+    summary: `${ACTION_VERB[action]} ${mine.map((c) => c.name).join(", ")}${ok ? "" : ` (${failures.length} failed)`}`,
+    startedAt: now,
+    finishedAt: now,
+    error: ok ? null : serializeDeploymentError({ code: "container_action_failed", message: failures[0] }),
+    logPath: null,
+  };
+  await db.insert(deployments).values(row);
+  await writeAudit(
+    {
+      userId: deps.userId ?? null,
+      action: `minecraft.server.${action}`,
+      target: stack.name,
+      details: { stackId: stack.id, containers: mine.map((c) => c.name), direct: true, failures: failures.length },
+    },
+    db,
+  );
+  if (!ok) {
+    throw new ServiceError(502, `Docker couldn't ${action} ${stack.name}.`, {
+      code: "container_action_failed",
+      hint: failures[0],
+    });
+  }
+  return toDeploymentView(row);
 }
 
 export async function startMinecraftServer(id: string, deps: MinecraftDeps = {}): Promise<DeploymentView> {
@@ -519,26 +655,270 @@ export async function restartMinecraftServer(id: string, deps: MinecraftDeps = {
 }
 
 // ---------------------------------------------------------------------------
+// Detect + adopt — servers Home didn't create (Dokploy apps, compose projects)
+// ---------------------------------------------------------------------------
+
+/**
+ * Env vars that strongly suggest a Minecraft server when neither the image
+ * nor its ports do (a bare `eclipse-temurin` java container, for instance).
+ */
+const MINECRAFT_ENV_KEYS = [
+  "EULA",
+  "MOTD",
+  "TYPE",
+  "ENABLE_RCON",
+  "RCON_PASSWORD",
+  "MAX_PLAYERS",
+  "ONLINE_MODE",
+  "LEVEL_NAME",
+  "DIFFICULTY",
+  "OPS",
+  "WHITELIST",
+  "SEED",
+  "MODE",
+  "ICON",
+  "SERVER_NAME",
+] as const;
+
+/** Cap on `docker inspect` calls per scan — image/port signals never need it. */
+const MAX_CANDIDATE_INSPECTS = 20;
+
+/**
+ * Scan Docker for workloads that look like Minecraft servers and aren't owned
+ * by a stack yet (a stack claims its composeProject). Signals, cheapest first:
+ * image containing "minecraft" (a bedrock variant → bedrock), a game port
+ * (25565 → java, 19132 → bedrock — the published port wins), then — only for
+ * containers nothing matched — an inspect for Minecraft-ish env.
+ *
+ * Containers group by workload key (compose project label, else swarm service
+ * name); a standalone container is a group of one keyed by name — exactly what
+ * a `local` stack binds on adoption.
+ */
+export async function detectMinecraftCandidates(
+  docker: DockerClient,
+  opts: { db?: Db; containers?: ContainerSummary[] } = {},
+): Promise<MinecraftCandidate[]> {
+  const containers = opts.containers ?? (await docker.listContainers());
+  const owned = new Set<string>();
+  if (opts.db) {
+    for (const r of await opts.db.select({ cp: stacks.composeProject }).from(stacks)) owned.add(r.cp);
+  }
+  const groups = new Map<string, ContainerSummary[]>();
+  for (const c of containers) {
+    const key = workloadKey(c) ?? c.name;
+    if (owned.has(key)) continue;
+    const list = groups.get(key);
+    if (list) list.push(c);
+    else groups.set(key, [c]);
+  }
+
+  let inspects = 0;
+  const out: MinecraftCandidate[] = [];
+  for (const [key, members] of groups) {
+    let primary: ContainerSummary | null = null;
+    let edition: MinecraftEdition | null = null;
+    let port: number | null = null;
+    let reason: string | null = null;
+    for (const c of members) {
+      const img = imageEdition(c.image);
+      if (img) {
+        primary = c;
+        edition = img;
+        port = portHint(c)?.port ?? null;
+        reason = `Image ${c.image}`;
+        break;
+      }
+      const hint = portHint(c);
+      if (hint) {
+        primary = c;
+        edition = hint.edition;
+        port = hint.port;
+        reason = `Port ${hint.edition === "bedrock" ? DEFAULT_PORT.bedrock : DEFAULT_PORT.java}`;
+        break;
+      }
+    }
+    // Environment pass — the expensive one, so only groups nothing matched,
+    // and only so many inspects per scan.
+    if (!edition && inspects < MAX_CANDIDATE_INSPECTS) {
+      for (const c of members) {
+        if (inspects >= MAX_CANDIDATE_INSPECTS) break;
+        inspects += 1;
+        const info = await docker.inspectContainer(c.id).catch(() => null);
+        const env = info?.env;
+        if (!env) continue;
+        const envKey = MINECRAFT_ENV_KEYS.find((k) => env[k] !== undefined);
+        if (!envKey) continue;
+        const hint = portHint(c);
+        primary = c;
+        edition = imageEdition(c.image) ?? hint?.edition ?? "java";
+        port = hint?.port ?? null;
+        reason = `${envKey} env`;
+        break;
+      }
+    }
+    if (!edition || !primary) continue;
+    out.push({
+      key,
+      name: key,
+      composeProject: primary.composeProject ?? null,
+      swarmService: primary.swarmService ?? null,
+      composeConfigFile: primary.composeConfigFiles?.split(",")[0] ?? null,
+      standalone: members.every((m) => workloadKey(m) === undefined),
+      containerIds: members.map((m) => m.id),
+      image: primary.image,
+      edition,
+      port,
+      state: primary.state,
+      reason: reason ?? "Detected",
+    });
+  }
+  out.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }) || a.name.localeCompare(b.name));
+  return out;
+}
+
+export const adoptMinecraftServerSchema = z.object({
+  /** Workload key from the candidates endpoint (compose project, swarm service or container name). */
+  key: z.string().trim().min(1).max(200),
+  /** Display name override — the workload key, sanitized, when omitted. */
+  name: z.string().trim().min(1).max(60).optional(),
+});
+
+/** Derive (or validate) a display name for an adopted workload. */
+function adoptedServerName(raw: string): string {
+  const trimmed = raw.trim();
+  if (trimmed.length >= MIN_NAME && trimmed.length <= MAX_NAME && NAME_RE.test(trimmed)) return trimmed;
+  const cleaned = trimmed
+    .replace(/[^A-Za-z0-9 ._-]+/g, " ")
+    .replace(/\s+/g, " ")
+    .replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, "")
+    .slice(0, MAX_NAME)
+    .replace(/[^A-Za-z0-9]+$/, "");
+  if (cleaned.length >= MIN_NAME) return cleaned;
+  throw new ServiceError(
+    400,
+    `"${trimmed}" isn't usable as a server name — pass one (3–32 letters, numbers, spaces, dashes or underscores).`,
+    { code: "invalid_name", field: "name" },
+  );
+}
+
+/**
+ * Bind an existing Docker workload to a Minecraft server record: a `local`
+ * stack under the Minecraft project keyed to the workload's compose project,
+ * swarm service or container name. No compose file is written and nothing is
+ * deployed — the containers keep running where they are (the EULA is implied
+ * accepted since the server already runs).
+ *
+ * When Docker reports a compose config file Home can actually read, the stack
+ * points at it, so spec fields (type/version/port) come from the real file and
+ * compose actions keep working. Otherwise spec is inferred from the live
+ * containers, start/stop/restart run as direct container actions, and
+ * rcon-dependent features degrade gracefully on non-itzg images.
+ */
+export async function adoptMinecraftServer(
+  input: z.infer<typeof adoptMinecraftServerSchema>,
+  deps: MinecraftDeps = {},
+): Promise<{ server: MinecraftServer }> {
+  const db = deps.db ?? getDb();
+  const docker = deps.docker === undefined ? safeDocker() : deps.docker;
+  if (!docker) {
+    throw new ServiceError(502, "Home can't reach Docker, so it can't see the server's containers.", {
+      code: "docker_unreachable",
+    });
+  }
+  const key = input.key.trim();
+
+  // Re-detect live so a stale UI can't bind an arbitrary workload.
+  let candidates: MinecraftCandidate[];
+  try {
+    candidates = await detectMinecraftCandidates(docker, { db });
+  } catch (err) {
+    throw new ServiceError(502, "Home can't reach Docker, so it can't see the server's containers.", {
+      code: "docker_unreachable",
+      hint: err instanceof Error ? err.message : undefined,
+    });
+  }
+  const candidate = candidates.find((c) => c.key === key);
+  if (!candidate) {
+    const claimed = await db.select({ projectId: stacks.projectId }).from(stacks).where(eq(stacks.composeProject, key)).limit(1);
+    if (claimed[0]) {
+      const project = await minecraftProject(db);
+      if (project && claimed[0].projectId === project.id) {
+        throw new ServiceError(409, `"${key}" is already a Minecraft server.`, { code: "already_adopted" });
+      }
+      throw new ServiceError(409, `"${key}" already belongs to another project in Home.`, {
+        code: "stack_conflict",
+        hint: "Stacks can't live in two projects — manage it there, or delete that stack first.",
+      });
+    }
+    throw new ServiceError(404, `Nothing named "${key}" looks like a Minecraft server right now.`, {
+      code: "candidate_not_found",
+      hint: "Refresh the detected list — the container may have stopped or been adopted already.",
+    });
+  }
+
+  const name = adoptedServerName(input.name ?? candidate.name);
+  const { project } = await ensureMinecraftProject(deps);
+
+  // The recorded compose file is a host path — adopt it only when Home can
+  // actually read and parse it (Home in a container usually can't).
+  let composePath: string | undefined;
+  if (candidate.composeConfigFile) {
+    const readable = await inspectComposeFile(candidate.composeConfigFile)
+      .then(() => true)
+      .catch(() => false);
+    if (readable) composePath = candidate.composeConfigFile;
+  }
+
+  const stack = await createStack(
+    project.id,
+    { source: "local", name, composeProject: key, ...(composePath ? { composePath } : {}) },
+    { db: deps.db, dataDir: deps.dataDir, docker, userId: deps.userId },
+  );
+  await writeAudit(
+    {
+      userId: deps.userId ?? null,
+      action: "minecraft.server.adopt",
+      target: name,
+      details: {
+        stackId: stack.id,
+        key,
+        standalone: candidate.standalone,
+        composePath: composePath ?? null,
+        containers: candidate.containerIds.length,
+        edition: candidate.edition,
+        port: candidate.port,
+      },
+    },
+    db,
+  );
+  const containers = await docker.listContainers().catch(() => [] as ContainerSummary[]);
+  return { server: await toServerView(stack, containers, false, docker) };
+}
+
+// ---------------------------------------------------------------------------
 // Console (rcon)
 // ---------------------------------------------------------------------------
 
 async function runningContainerOr409(
   stack: Stack,
   docker: DockerClient | null,
+  prefetched?: ContainerSummary[],
 ): Promise<ContainerSummary> {
   if (!docker) {
     throw new ServiceError(502, "Home can't reach Docker right now.", { code: "docker_unreachable" });
   }
-  let containers: ContainerSummary[] = [];
-  try {
-    containers = await docker.listContainers();
-  } catch (err) {
-    throw new ServiceError(502, "Home can't reach Docker right now.", {
-      code: "docker_unreachable",
-      hint: err instanceof Error ? err.message : undefined,
-    });
+  let containers: ContainerSummary[] = prefetched ?? [];
+  if (!prefetched) {
+    try {
+      containers = await docker.listContainers();
+    } catch (err) {
+      throw new ServiceError(502, "Home can't reach Docker right now.", {
+        code: "docker_unreachable",
+        hint: err instanceof Error ? err.message : undefined,
+      });
+    }
   }
-  const running = containers.find((c) => workloadKey(c) === stack.composeProject && c.state === "running");
+  const running = stackContainers(stack, containers).find((c) => c.state === "running");
   if (!running) {
     throw new ServiceError(409, `${stack.name} isn't running.`, {
       code: "not_running",
@@ -610,15 +990,16 @@ export async function sendMinecraftCommand(id: string, raw: string, deps: Minecr
   const db = deps.db ?? getDb();
   const command = cleanMinecraftCommand(raw);
   const { stack } = await minecraftStackOr404(id, db);
-  const spec = await specFor(stack);
+  const docker = deps.docker === undefined ? safeDocker() : deps.docker;
+  const containers = docker ? await docker.listContainers().catch(() => []) : [];
+  const spec = await specFor(stack, stackContainers(stack, containers));
   if (spec.edition === "bedrock") {
     throw new ServiceError(400, "Bedrock servers don't have a console.", {
       code: "bedrock_console",
       hint: "Bedrock has no rcon — only Java servers accept commands from Home.",
     });
   }
-  const docker = deps.docker === undefined ? safeDocker() : deps.docker;
-  const container = await runningContainerOr409(stack, docker);
+  const container = await runningContainerOr409(stack, docker, containers);
 
   if (docker!.mode === "demo") {
     // Make `stop` behave like the real console would.
@@ -656,14 +1037,15 @@ export async function listMinecraftPlayers(id: string, deps: MinecraftDeps = {})
   const { stack } = await minecraftStackOr404(id, db);
   const docker = deps.docker === undefined ? safeDocker() : deps.docker;
   if (!docker) return [];
-  const spec = await specFor(stack);
   let containers: ContainerSummary[] = [];
   try {
     containers = await docker.listContainers();
   } catch {
     return [];
   }
-  const running = containers.find((c) => workloadKey(c) === stack.composeProject && c.state === "running");
+  const mine = stackContainers(stack, containers);
+  const spec = await specFor(stack, mine);
+  const running = mine.find((c) => c.state === "running");
   if (!running) return [];
 
   if (docker.mode === "demo") return demoPlayers(stack.id);

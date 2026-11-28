@@ -1,3 +1,4 @@
+import type { ContainerState } from "../docker/types";
 import type { ModuleAdapter } from "./common";
 
 export type MinecraftEdition = "java" | "bedrock";
@@ -41,6 +42,30 @@ export interface Player {
   uuid: string;
   online: boolean;
   op: boolean;
+}
+
+/**
+ * A Docker workload that looks like a Minecraft server but isn't owned by a
+ * stack yet — the result of `detectMinecraftCandidates`.
+ */
+export interface MinecraftCandidate {
+  /** Workload identity a `local` stack binds: compose project label, swarm service or container name. */
+  key: string;
+  name: string;
+  composeProject: string | null;
+  swarmService: string | null;
+  /** First compose config file Docker reports, when it reports one (host path). */
+  composeConfigFile: string | null;
+  /** Single unlabeled container — adoption binds it by name. */
+  standalone: boolean;
+  containerIds: string[];
+  image: string;
+  edition: MinecraftEdition;
+  /** Published game port, when visible. */
+  port: number | null;
+  state: ContainerState;
+  /** Why this looks like a Minecraft server ("Image …", "Port 25565", "EULA env"). */
+  reason: string;
 }
 
 export interface MinecraftBackup {

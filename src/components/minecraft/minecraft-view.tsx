@@ -9,6 +9,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { apiFetch } from "@/lib/api-client";
 import type { MinecraftServer } from "@/lib/adapters/minecraft";
 import { cn } from "@/lib/utils";
+import { DetectedServers } from "./detected-servers";
 import { NewServerDialog } from "./new-server-dialog";
 import { MinecraftServerCard } from "./server-card";
 
@@ -124,7 +125,10 @@ export function MinecraftView() {
           </Button>
         }
       />
-      <PageBody className="@container space-y-5">{content}</PageBody>
+      <PageBody className="@container space-y-5">
+        {content}
+        <DetectedServers onAdopted={() => void refresh()} />
+      </PageBody>
       <NewServerDialog open={createOpen} onOpenChange={setCreateOpen} onCreated={() => void refresh()} />
     </>
   );
