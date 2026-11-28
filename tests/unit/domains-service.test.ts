@@ -164,6 +164,24 @@ describe("host port domains", () => {
     const patched = await updateDomain(res.domain.id, { path: "/app" }, deps());
     expect(patched.domain.path).toBe("/app");
 
+    // A second domain on the same container port can't publish a different
+    // host port — compose keeps exactly one binding per container port.
+    await expect(
+      createDomain(
+        project.id,
+        { stackId: stack.id, service: "app", containerPort: 81, provider: "port", hostPort: 9999 },
+        deps(),
+      ),
+    ).rejects.toMatchObject({ status: 409, code: "container_port_in_use", field: "hostPort" });
+    // Same host port on the same container port is a duplicate host port → 409.
+    await expect(
+      createDomain(
+        project.id,
+        { stackId: stack.id, service: "app", containerPort: 81, provider: "port", hostPort: 9090 },
+        deps(),
+      ),
+    ).rejects.toMatchObject({ status: 409, code: "port_in_use", field: "hostPort" });
+
     // Delete → row gone and the compose binding unpublishes.
     await deleteDomain(res.domain.id, deps());
     expect(await db.select().from(domains).where(eq(domains.id, res.domain.id))).toHaveLength(0);

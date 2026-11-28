@@ -802,6 +802,42 @@ async function usedPortsElsewhere(docker: DockerClient, composeProject: string):
   return used;
 }
 
+/**
+ * Other port/tailscale domains bound to the same (service, containerPort).
+ * Compose publishes a container port on exactly one host port — a publish for
+ * a different host port rewrites the single binding and silently breaks any
+ * domain pointing at it.
+ */
+async function siblingBindDomains(
+  db: Db,
+  stackId: string,
+  service: string,
+  containerPort: number,
+  excludeId?: string,
+): Promise<Domain[]> {
+  const rows = await db
+    .select()
+    .from(domains)
+    .where(and(eq(domains.stackId, stackId), eq(domains.service, service), eq(domains.containerPort, containerPort)));
+  return rows.filter((r) => (r.provider === "port" || r.provider === "tailscale") && r.id !== excludeId);
+}
+
+async function assertContainerPortBindable(
+  db: Db,
+  args: { stackId: string; service: string; containerPort: number; hostPort: number; excludeId?: string },
+): Promise<void> {
+  const clash = (await siblingBindDomains(db, args.stackId, args.service, args.containerPort, args.excludeId)).find(
+    (r) => r.hostPort !== null && r.hostPort !== args.hostPort,
+  );
+  if (clash) {
+    throw new ServiceError(409, `Port ${args.containerPort} of "${args.service}" is already published on host port ${clash.hostPort}.`, {
+      code: "container_port_in_use",
+      field: "hostPort",
+      hint: "A container port publishes on one host port. Remove that domain, or reuse its host port.",
+    });
+  }
+}
+
 async function assertHostPortFree(docker: DockerClient, stack: Stack, hostPort: number): Promise<void> {
   const used = await usedPortsElsewhere(docker, stack.composeProject);
   const owner = used.get(hostPort);
@@ -898,6 +934,12 @@ async function createPortDomain(
   }
   await assertNoDuplicate(db, { provider: "port", hostname: null, path: null, hostPort: input.hostPort });
   await assertHostPortFree(docker, stack, input.hostPort);
+  await assertContainerPortBindable(db, {
+    stackId: stack.id,
+    service: input.service,
+    containerPort: input.containerPort,
+    hostPort: input.hostPort,
+  });
   const declared = declaredPublished(svc, input.containerPort);
   const deployment =
     declared === input.hostPort
@@ -1081,6 +1123,12 @@ async function createTailscaleDomain(
   let deployment: DeploymentView | null = null;
   if (input.hostPort && input.hostPort !== declared) {
     await assertHostPortFree(docker, stack, input.hostPort);
+    await assertContainerPortBindable(db, {
+      stackId: stack.id,
+      service: input.service,
+      containerPort: input.containerPort,
+      hostPort: input.hostPort,
+    });
     deployment = await publishHostPort(
       { stack, service: input.service, containerPort: input.containerPort, hostPort: input.hostPort, action: "publish" },
       deps,
@@ -1152,6 +1200,13 @@ export async function updateDomain(
       if (!stack) throw new ServiceError(404, "Stack not found.", { code: "not_found" });
       const docker = requireDocker(deps);
       await assertHostPortFree(docker, stack, patch.hostPort);
+      await assertContainerPortBindable(db, {
+        stackId: stack.id,
+        service: row.service,
+        containerPort: row.containerPort,
+        hostPort: patch.hostPort,
+        excludeId: row.id,
+      });
       deployment = await publishHostPort(
         { stack, service: row.service, containerPort: row.containerPort, hostPort: patch.hostPort, action: "publish" },
         deps,
@@ -1182,6 +1237,13 @@ export async function updateDomain(
       const declared = declaredPublished(svc, row.containerPort);
       if (patch.hostPort !== declared) {
         await assertHostPortFree(docker, stack, patch.hostPort);
+        await assertContainerPortBindable(db, {
+          stackId: stack.id,
+          service: row.service,
+          containerPort: row.containerPort,
+          hostPort: patch.hostPort,
+          excludeId: row.id,
+        });
         deployment = await publishHostPort(
           { stack, service: row.service, containerPort: row.containerPort, hostPort: patch.hostPort, action: "publish" },
           deps,
@@ -1283,11 +1345,16 @@ export async function deleteDomain(id: string, deps: DomainDeps = {}): Promise<v
         if (removed) await client.putServeConfig(next, { etag });
       }
     } else if (row.provider === "port" && stack?.managed && stack.composePath) {
-      await publishHostPort(
-        { stack, service: row.service, containerPort: row.containerPort, hostPort: null, action: "unpublish" },
-        deps,
-        db,
-      );
+      // Another domain (e.g. Tailscale serve) may share this binding — only
+      // unpublish when nothing else points at the same host port.
+      const shared = await siblingBindDomains(db, row.stackId, row.service, row.containerPort, row.id);
+      if (!shared.some((r) => r.hostPort === row.hostPort)) {
+        await publishHostPort(
+          { stack, service: row.service, containerPort: row.containerPort, hostPort: null, action: "unpublish" },
+          deps,
+          db,
+        );
+      }
     }
   } catch (err) {
     throw toServiceError(err);
