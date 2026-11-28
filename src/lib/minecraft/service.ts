@@ -1,0 +1,664 @@
+import { randomBytes } from "node:crypto";
+import { promises as fs } from "node:fs";
+import { asc, eq } from "drizzle-orm";
+import { z } from "zod";
+import type {
+  CreateServerInput,
+  MinecraftBackup,
+  MinecraftEdition,
+  MinecraftServer,
+  MinecraftServerStatus,
+  MinecraftServerType,
+  Player,
+} from "@/lib/adapters/minecraft";
+import { createBackup } from "@/lib/backups/service";
+import { parseCompose } from "@/lib/compose/parse";
+import type { ComposeRunner } from "@/lib/compose/runner";
+import { writeAudit } from "@/lib/db/audit";
+import { getDb, type Db } from "@/lib/db/client";
+import { projects, stacks, type Project, type Stack } from "@/lib/db/schema";
+import {
+  enqueueDeployment,
+  isDeploymentActive,
+  toDeploymentView,
+  type DeployAction,
+  type DeploymentView,
+} from "@/lib/deploy/engine";
+import { getDocker } from "@/lib/docker";
+import type { ContainerSummary, DockerClient } from "@/lib/docker/types";
+import { ServiceError } from "@/lib/errors";
+import { latestDeploymentRows } from "@/lib/projects/service";
+import { createProject, createStack } from "@/lib/stacks/service";
+import { buildMinecraftCompose, DEFAULT_MEMORY_MB, DEFAULT_PORT, JAVA_SERVER_TYPES } from "./compose";
+
+/**
+ * Minecraft module service. A Minecraft server is a managed `inline` stack
+ * inside the auto-created "Minecraft" project (slug `minecraft`). Server facts
+ * (edition, type, version, port, memory) are read back from the generated
+ * compose file so what Home reports is what actually deploys. Console commands
+ * run `rcon-cli <command>` inside the running container via `execInContainer`;
+ * in demo mode they return fixture output instead.
+ */
+
+export const MINECRAFT_PROJECT_SLUG = "minecraft";
+export const MINECRAFT_PROJECT_NAME = "Minecraft";
+
+export const MIN_NAME = 3;
+export const MAX_NAME = 32;
+export const MIN_PORT = 1024;
+export const MAX_PORT = 65535;
+export const MIN_MEMORY_MB = 512;
+export const MAX_MEMORY_MB = 65536;
+export const MAX_COMMAND_CHARS = 120;
+const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9 ._-]*[A-Za-z0-9]$/;
+const VERSION_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/;
+/** Chars that could smuggle a second command into the console line. */
+const COMMAND_REJECT_RE = /[\r\n;`\\]/;
+
+export interface MinecraftDeps {
+  db?: Db;
+  dataDir?: string;
+  docker?: DockerClient | null;
+  runner?: ComposeRunner;
+  userId?: string | null;
+}
+
+// ---------------------------------------------------------------------------
+// Input schema + validation
+// ---------------------------------------------------------------------------
+
+export const createMinecraftServerSchema = z.object({
+  name: z
+    .string()
+    .trim()
+    .min(MIN_NAME, `Names are at least ${MIN_NAME} characters.`)
+    .max(MAX_NAME, `Names are at most ${MAX_NAME} characters.`)
+    .regex(NAME_RE, "Use letters, numbers, spaces, dashes or underscores — and start and end with a letter or number."),
+  edition: z.enum(["java", "bedrock"]),
+  type: z.enum(["vanilla", "paper", "fabric", "forge", "purpur", "bedrock"]).optional(),
+  version: z
+    .string()
+    .trim()
+    .regex(VERSION_RE, "Use a version like 1.21.1, or latest.")
+    .optional(),
+  port: z.number().int().min(MIN_PORT).max(MAX_PORT).optional(),
+  memoryMb: z.number().int().min(MIN_MEMORY_MB).max(MAX_MEMORY_MB).optional(),
+  maxPlayers: z.number().int().min(1).max(1000).optional(),
+  eula: z.literal(true, "You must accept the Minecraft EULA to run a server."),
+});
+
+export const minecraftCommandSchema = z.object({
+  command: z.string().min(1, "Enter a command.").max(500),
+});
+
+export const MINECRAFT_ACTIONS = ["start", "stop", "restart"] as const;
+export type MinecraftAction = (typeof MINECRAFT_ACTIONS)[number];
+
+const ACTION_TO_DEPLOY: Record<MinecraftAction, DeployAction> = {
+  start: "up",
+  stop: "down",
+  restart: "restart",
+};
+
+/** Validate the bits the route schema can't know about; throws ServiceError with `field` set. */
+function validateServerInput(input: CreateServerInput): void {
+  const name = input.name.trim();
+  if (name.length < MIN_NAME || name.length > MAX_NAME || !NAME_RE.test(name)) {
+    throw new ServiceError(400, "Server names are 3–32 letters, numbers, spaces, dashes or underscores — starting and ending with a letter or number.", {
+      code: "invalid_name",
+      field: "name",
+    });
+  }
+  if (input.edition === "java" && input.type === "bedrock") {
+    throw new ServiceError(400, "Pick a Java server type, or switch the edition to Bedrock.", {
+      code: "invalid_type",
+      field: "type",
+    });
+  }
+  if (input.edition === "bedrock" && input.type && !JAVA_SERVER_TYPES.includes(input.type) && input.type !== "bedrock") {
+    throw new ServiceError(400, "Unknown server type.", { code: "invalid_type", field: "type" });
+  }
+  const version = input.version.trim();
+  if (version !== "latest" && !VERSION_RE.test(version)) {
+    throw new ServiceError(400, "Use a version like 1.21.1, or latest.", { code: "invalid_version", field: "version" });
+  }
+  const port = input.port ?? DEFAULT_PORT[input.edition];
+  if (!Number.isInteger(port) || port < MIN_PORT || port > MAX_PORT) {
+    throw new ServiceError(400, `Ports run from ${MIN_PORT} to ${MAX_PORT}.`, {
+      code: "invalid_port",
+      field: "port",
+      hint: `The default for ${input.edition === "bedrock" ? "Bedrock" : "Java"} is ${DEFAULT_PORT[input.edition]}.`,
+    });
+  }
+  if (input.edition === "java") {
+    const memory = input.memoryMb ?? DEFAULT_MEMORY_MB;
+    if (!Number.isInteger(memory) || memory < MIN_MEMORY_MB || memory > MAX_MEMORY_MB) {
+      throw new ServiceError(400, `Memory runs from ${MIN_MEMORY_MB} MB to ${MAX_MEMORY_MB} MB.`, {
+        code: "invalid_memory",
+        field: "memoryMb",
+      });
+    }
+    if (input.maxPlayers !== undefined && (!Number.isInteger(input.maxPlayers) || input.maxPlayers < 1 || input.maxPlayers > 1000)) {
+      throw new ServiceError(400, "Player slots run from 1 to 1000.", { code: "invalid_max_players", field: "maxPlayers" });
+    }
+  }
+  if (input.eula !== true) {
+    throw new ServiceError(400, "You must accept the Minecraft EULA to run a server.", {
+      code: "eula_required",
+      field: "eula",
+      hint: "Read https://www.minecraft.net/eula and tick the box.",
+    });
+  }
+}
+
+/** Strip the leading `/` players type in-game, then apply the command rules. */
+export function cleanMinecraftCommand(raw: string): string {
+  const trimmed = raw.trim();
+  const cmd = trimmed.replace(/^\/+/, "");
+  if (!cmd) {
+    throw new ServiceError(400, "Enter a command.", { code: "empty_command", field: "command" });
+  }
+  if (cmd.length > MAX_COMMAND_CHARS) {
+    throw new ServiceError(400, `Commands are limited to ${MAX_COMMAND_CHARS} characters.`, {
+      code: "command_too_long",
+      field: "command",
+    });
+  }
+  if (COMMAND_REJECT_RE.test(cmd)) {
+    throw new ServiceError(400, "Commands are a single line — no ;, \\ or backticks.", {
+      code: "invalid_command",
+      field: "command",
+      hint: "Send one command at a time.",
+    });
+  }
+  return cmd;
+}
+
+// ---------------------------------------------------------------------------
+// Project + stack lookups
+// ---------------------------------------------------------------------------
+
+async function minecraftProject(db: Db): Promise<Project | null> {
+  const rows = await db.select().from(projects).where(eq(projects.slug, MINECRAFT_PROJECT_SLUG)).limit(1);
+  return rows[0] ?? null;
+}
+
+async function ensureMinecraftProject(deps: MinecraftDeps): Promise<{ project: Project; db: Db }> {
+  const db = deps.db ?? getDb();
+  const existing = await minecraftProject(db);
+  if (existing) return { project: existing, db };
+  const project = await createProject(
+    { name: MINECRAFT_PROJECT_NAME, icon: "box", description: "Minecraft game servers" },
+    deps,
+  );
+  return { project, db };
+}
+
+async function minecraftStacks(db: Db, project: Project): Promise<Stack[]> {
+  return db.select().from(stacks).where(eq(stacks.projectId, project.id)).orderBy(asc(stacks.createdAt));
+}
+
+async function minecraftStackOr404(id: string, db: Db): Promise<{ stack: Stack; project: Project }> {
+  const stackRows = await db.select().from(stacks).where(eq(stacks.id, id)).limit(1);
+  const project = await minecraftProject(db);
+  const stack = stackRows[0];
+  if (!stack || !project || stack.projectId !== project.id) {
+    throw new ServiceError(404, "Minecraft server not found.", { code: "not_found" });
+  }
+  return { stack, project };
+}
+
+// ---------------------------------------------------------------------------
+// Server spec: parse the generated compose file back into typed fields
+// ---------------------------------------------------------------------------
+
+interface ServerSpec {
+  edition: MinecraftEdition;
+  type: MinecraftServerType;
+  version: string;
+  port: number;
+  memoryMb: number;
+  maxPlayers: number | null;
+}
+
+const DEFAULT_SPEC: ServerSpec = {
+  edition: "java",
+  type: "vanilla",
+  version: "latest",
+  port: DEFAULT_PORT.java,
+  memoryMb: DEFAULT_MEMORY_MB,
+  maxPlayers: null,
+};
+
+function parseMemoryMb(raw: string | undefined): number | null {
+  if (!raw) return null;
+  const m = /^(\d+(?:\.\d+)?)\s*([MG])B?$/i.exec(raw.trim());
+  if (!m) return null;
+  const n = Number(m[1]);
+  return Math.round(m[2].toUpperCase() === "G" ? n * 1024 : n);
+}
+
+function parseMaxPlayers(raw: string | undefined): number | null {
+  if (!raw) return null;
+  const n = Number(raw);
+  return Number.isInteger(n) && n > 0 ? n : null;
+}
+
+async function specFor(stack: Stack): Promise<ServerSpec> {
+  if (!stack.composePath) return DEFAULT_SPEC;
+  const text = await fs.readFile(stack.composePath, "utf8").catch(() => null);
+  if (text === null) return DEFAULT_SPEC;
+  const parsed = parseCompose(text);
+  if (!parsed.ok || parsed.model.services.length === 0) return DEFAULT_SPEC;
+  const svc = parsed.model.services[0];
+  const env = svc.environment;
+  const bedrock = (svc.image ?? "").includes("minecraft-bedrock-server");
+  const edition: MinecraftEdition = bedrock ? "bedrock" : "java";
+  const rawType = (env.TYPE ?? "").toLowerCase();
+  const type: MinecraftServerType = bedrock
+    ? "bedrock"
+    : (JAVA_SERVER_TYPES as readonly string[]).includes(rawType)
+      ? (rawType as MinecraftServerType)
+      : "vanilla";
+  const version = env.VERSION?.trim() ? env.VERSION.trim() : "latest";
+  const published = svc.ports.find((p) => p.published !== undefined)?.published;
+  return {
+    edition,
+    type,
+    version,
+    port: published ?? DEFAULT_PORT[edition],
+    memoryMb: parseMemoryMb(env.MEMORY) ?? (edition === "java" ? DEFAULT_MEMORY_MB : 0),
+    maxPlayers: parseMaxPlayers(env.MAX_PLAYERS),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Status + players
+// ---------------------------------------------------------------------------
+
+function statusFor(containers: ContainerSummary[], deploying: boolean): MinecraftServerStatus {
+  if (containers.some((c) => c.state === "restarting" || c.state === "dead")) return "crashed";
+  if (containers.some((c) => c.state === "running" || c.state === "paused")) return "running";
+  if (containers.some((c) => c.state === "created")) return "starting";
+  if (containers.length === 0) return deploying ? "starting" : "stopped";
+  return "stopped";
+}
+
+const DEMO_PLAYER_POOL = ["alex", "sam", "mika", "steve", "river"];
+
+/** Deterministic demo fixture: 0–3 online players derived from the stack id. */
+function demoPlayers(stackId: string): Player[] {
+  const h = [...stackId].reduce((a, c) => a + c.charCodeAt(0), 0);
+  const n = h % 4;
+  return DEMO_PLAYER_POOL.slice(0, n).map((name, i) => ({
+    name,
+    uuid: `demo-${stackId.slice(0, 8)}-${i}`,
+    online: true,
+    op: i === 0,
+  }));
+}
+
+/** Parse `list` rcon output: "There are 2 of a max of 20 players online: alex, sam". */
+export function parsePlayerList(output: string): { online: number; max: number; names: string[] } | null {
+  const m = /There are (\d+) of a max of (\d+) players online(?::\s*(.*))?/i.exec(output);
+  if (!m) return null;
+  const names = (m[3] ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return { online: Number(m[1]), max: Number(m[2]), names };
+}
+
+async function playersFor(
+  spec: ServerSpec,
+  stack: Stack,
+  containers: ContainerSummary[],
+  docker: DockerClient | null,
+): Promise<{ online: number; max: number }> {
+  const max = spec.maxPlayers ?? (spec.edition === "bedrock" ? 10 : 20);
+  const running = containers.find((c) => c.state === "running");
+  if (!running) return { online: 0, max };
+  if (!docker) return { online: 0, max };
+  if (docker.mode === "demo") {
+    return { online: Math.min(demoPlayers(stack.id).length, max), max };
+  }
+  if (spec.edition === "bedrock") return { online: 0, max };
+  try {
+    const res = await docker.execInContainer(running.id, ["rcon-cli", "list"], { timeoutMs: 2_500 });
+    const parsed = parsePlayerList(res.output);
+    return { online: parsed?.names.length ?? 0, max: parsed?.max ?? max };
+  } catch {
+    return { online: 0, max };
+  }
+}
+
+async function toServerView(
+  stack: Stack,
+  containers: ContainerSummary[],
+  deploying: boolean,
+  docker: DockerClient | null,
+): Promise<MinecraftServer> {
+  const spec = await specFor(stack);
+  const mine = containers.filter((c) => c.composeProject === stack.composeProject);
+  const running = mine.find((c) => c.state === "running");
+  const status = statusFor(mine, deploying);
+  const players = status === "running" ? await playersFor(spec, stack, mine, docker) : { online: 0, max: spec.maxPlayers ?? (spec.edition === "bedrock" ? 10 : 20) };
+  return {
+    id: stack.id,
+    name: stack.name,
+    edition: spec.edition,
+    type: spec.type,
+    version: spec.version,
+    port: spec.port,
+    status,
+    players,
+    memoryMb: spec.memoryMb,
+    ...(running ? { containerId: running.id } : {}),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Public API
+// ---------------------------------------------------------------------------
+
+export async function listMinecraftServers(deps: MinecraftDeps = {}): Promise<MinecraftServer[]> {
+  const db = deps.db ?? getDb();
+  const project = await minecraftProject(db);
+  if (!project) return [];
+  const docker = deps.docker === undefined ? getDocker() : deps.docker;
+  const rows = await minecraftStacks(db, project);
+  let containers: ContainerSummary[] = [];
+  let deploying = new Set<string>();
+  try {
+    containers = await docker!.listContainers();
+    const latest = await latestDeploymentRows(db);
+    deploying = new Set(latest.filter((d) => isDeploymentActive(d.id)).map((d) => d.stackId));
+  } catch {
+    // Docker unreachable: report every server as stopped rather than failing the page.
+  }
+  return Promise.all(rows.map((s) => toServerView(s, containers, deploying.has(s.id), docker)));
+}
+
+export async function getMinecraftServer(id: string, deps: MinecraftDeps = {}): Promise<MinecraftServer> {
+  const db = deps.db ?? getDb();
+  const { stack } = await minecraftStackOr404(id, db);
+  const docker = deps.docker === undefined ? getDocker() : deps.docker;
+  let containers: ContainerSummary[] = [];
+  let deploying = false;
+  try {
+    containers = await docker!.listContainers();
+    const latest = (await latestDeploymentRows(db)).filter((d) => d.stackId === stack.id);
+    deploying = latest.length > 0 && isDeploymentActive(latest[0].id);
+  } catch {
+    /* docker unreachable */
+  }
+  return toServerView(stack, containers, deploying, docker);
+}
+
+/**
+ * Validate → ensure the Minecraft project → create the inline stack (compose +
+ * .env with a generated RCON password) → enqueue an `up` deployment.
+ */
+export async function createMinecraftServer(
+  input: CreateServerInput,
+  deps: MinecraftDeps = {},
+): Promise<{ server: MinecraftServer; deployment: DeploymentView }> {
+  // type/version are optional on the wire — normalize before validating.
+  const clean: CreateServerInput = {
+    ...input,
+    name: (input.name ?? "").trim(),
+    type: input.type ?? (input.edition === "bedrock" ? "bedrock" : "vanilla"),
+    version: (input.version ?? "").trim() || "latest",
+  };
+  const name = clean.name;
+  validateServerInput(clean);
+  const { project, db } = await ensureMinecraftProject(deps);
+  const docker = deps.docker === undefined ? safeDocker() : deps.docker;
+
+  const port = clean.port ?? DEFAULT_PORT[clean.edition];
+  const existing = await minecraftStacks(db, project);
+  for (const s of existing) {
+    const spec = await specFor(s);
+    if (spec.port === port) {
+      throw new ServiceError(409, `Port ${port} is already used by ${s.name}.`, {
+        code: "port_in_use",
+        field: "port",
+        hint: "Pick another port, or stop and delete the other server first.",
+      });
+    }
+  }
+
+  const compose = buildMinecraftCompose({ ...clean, port });
+  const env = clean.edition === "java" ? `RCON_PASSWORD=${randomBytes(16).toString("hex")}\n` : "";
+  const stack = await createStack(
+    project.id,
+    { source: "inline", name, compose, env, deploy: false },
+    { db: deps.db, dataDir: deps.dataDir, docker, userId: deps.userId },
+  );
+
+  const deployment = await enqueueDeployment(
+    { stackId: stack.id, trigger: "create", action: "up" },
+    { db, dataDir: deps.dataDir, runner: deps.runner },
+  );
+  await writeAudit(
+    {
+      userId: deps.userId ?? null,
+      action: "minecraft.server.create",
+      target: name,
+      details: { stackId: stack.id, deploymentId: deployment.id, edition: clean.edition, type: clean.type ?? (clean.edition === "bedrock" ? "bedrock" : "vanilla"), version: clean.version, port },
+    },
+    db,
+  );
+  return { server: await toServerView(stack, [], true, docker), deployment: toDeploymentView(deployment) };
+}
+
+/** Enqueue a start/stop/restart deployment for the server. */
+export async function runMinecraftAction(
+  id: string,
+  action: MinecraftAction,
+  deps: MinecraftDeps = {},
+): Promise<DeploymentView> {
+  const db = deps.db ?? getDb();
+  const { stack } = await minecraftStackOr404(id, db);
+  const deployment = await enqueueDeployment(
+    { stackId: stack.id, trigger: "manual", action: ACTION_TO_DEPLOY[action] },
+    { db, dataDir: deps.dataDir, runner: deps.runner },
+  );
+  await writeAudit(
+    { userId: deps.userId ?? null, action: `minecraft.server.${action}`, target: stack.name, details: { stackId: stack.id, deploymentId: deployment.id } },
+    db,
+  );
+  return toDeploymentView(deployment);
+}
+
+export async function startMinecraftServer(id: string, deps: MinecraftDeps = {}): Promise<DeploymentView> {
+  return runMinecraftAction(id, "start", deps);
+}
+
+export async function stopMinecraftServer(id: string, deps: MinecraftDeps = {}): Promise<DeploymentView> {
+  return runMinecraftAction(id, "stop", deps);
+}
+
+export async function restartMinecraftServer(id: string, deps: MinecraftDeps = {}): Promise<DeploymentView> {
+  return runMinecraftAction(id, "restart", deps);
+}
+
+// ---------------------------------------------------------------------------
+// Console (rcon)
+// ---------------------------------------------------------------------------
+
+async function runningContainerOr409(
+  stack: Stack,
+  docker: DockerClient | null,
+): Promise<ContainerSummary> {
+  if (!docker) {
+    throw new ServiceError(502, "Home can't reach Docker right now.", { code: "docker_unreachable" });
+  }
+  let containers: ContainerSummary[] = [];
+  try {
+    containers = await docker.listContainers();
+  } catch (err) {
+    throw new ServiceError(502, "Home can't reach Docker right now.", {
+      code: "docker_unreachable",
+      hint: err instanceof Error ? err.message : undefined,
+    });
+  }
+  const running = containers.find((c) => c.composeProject === stack.composeProject && c.state === "running");
+  if (!running) {
+    throw new ServiceError(409, `${stack.name} isn't running.`, {
+      code: "not_running",
+      hint: "Start the server first, then send commands.",
+    });
+  }
+  return running;
+}
+
+/** Fixture console output for demo mode (the mock exec only echoes the argv). */
+function demoCommandOutput(command: string, stack: Stack): string {
+  const players = demoPlayers(stack.id);
+  const max = 20;
+  const names = players.map((p) => p.name);
+  const [head, ...rest] = command.split(/\s+/);
+  const args = rest.join(" ");
+  switch (head.toLowerCase()) {
+    case "say":
+      return args ? `[Server] ${args}` : "Usage: say <message>";
+    case "list":
+      return `There are ${names.length} of a max of ${max} players online${names.length ? `: ${names.join(", ")}` : ""}`;
+    case "seed":
+      return "Seed: [-329086551829405311]";
+    case "tps":
+      return "TPS from last 1m, 5m, 15m: 20.0, 20.0, 20.0";
+    case "time":
+      return rest[0] === "set" && rest[1] ? `Set the time to ${rest[1]}` : "The time is 6132";
+    case "weather":
+      return args ? `Set the weather to ${args}` : "Usage: weather <clear|rain|thunder>";
+    case "op":
+      return args ? `Made ${args} a server operator` : "Usage: op <player>";
+    case "deop":
+      return args ? `Made ${args} no longer a server operator` : "Usage: deop <player>";
+    case "kick":
+      return rest[0] ? `Kicked ${rest[0]}: Kicked by an operator` : "Usage: kick <player>";
+    case "ban":
+      return rest[0] ? `Banned ${rest[0]}: Banned by an operator` : "Usage: ban <player>";
+    case "pardon":
+      return rest[0] ? `Unbanned ${rest[0]}` : "Usage: pardon <player>";
+    case "difficulty":
+      return args ? `The difficulty has been set to ${args.toUpperCase()}` : "Usage: difficulty <peaceful|easy|normal|hard>";
+    case "gamemode":
+      return args ? `Set game mode` : "Usage: gamemode <mode> [player]";
+    case "whitelist":
+      return `There are ${names.length} whitelisted players${names.length ? `: ${names.join(", ")}` : ""}`;
+    case "save-all":
+      return "Saved the game";
+    case "help":
+      return [
+        "list — players online",
+        "say <message> — broadcast to chat",
+        "op <player> / deop <player> — operators",
+        "gamemode <mode> <player> — change a player's mode",
+        "time set <value>, weather <type>, difficulty <level>",
+        "save-all — flush the world to disk",
+      ].join("\n");
+    default:
+      return `[Server] Unknown or incomplete command: ${command}. Type "help" for a list of commands.`;
+  }
+}
+
+/**
+ * Validate the command, then run `rcon-cli <command>` inside the running
+ * server container. A leading `/` is stripped; `;`, backslashes, backticks and
+ * newlines are refused so only one command ever reaches the console. Demo mode
+ * returns fixture output.
+ */
+export async function sendMinecraftCommand(id: string, raw: string, deps: MinecraftDeps = {}): Promise<string> {
+  const db = deps.db ?? getDb();
+  const command = cleanMinecraftCommand(raw);
+  const { stack } = await minecraftStackOr404(id, db);
+  const spec = await specFor(stack);
+  if (spec.edition === "bedrock") {
+    throw new ServiceError(400, "Bedrock servers don't have a console.", {
+      code: "bedrock_console",
+      hint: "Bedrock has no rcon — only Java servers accept commands from Home.",
+    });
+  }
+  const docker = deps.docker === undefined ? safeDocker() : deps.docker;
+  const container = await runningContainerOr409(stack, docker);
+
+  if (docker!.mode === "demo") {
+    // Make `stop` behave like the real console would.
+    let output: string;
+    if (command.toLowerCase() === "stop") {
+      await docker!.stop(container.id).catch(() => undefined);
+      output = "Stopping the server";
+    } else {
+      output = demoCommandOutput(command, stack);
+    }
+    await writeAudit(
+      { userId: deps.userId ?? null, action: "minecraft.command", target: stack.name, details: { stackId: stack.id, command } },
+      db,
+    );
+    return output;
+  }
+
+  const res = await docker!.execInContainer(container.id, ["rcon-cli", command], { timeoutMs: 15_000 });
+  if (res.exitCode !== 0 && !res.output.trim()) {
+    throw new ServiceError(502, "The server didn't answer the command.", {
+      code: "rcon_failed",
+      hint: "Check the server logs — rcon may still be starting up.",
+    });
+  }
+  await writeAudit(
+    { userId: deps.userId ?? null, action: "minecraft.command", target: stack.name, details: { stackId: stack.id, command } },
+    db,
+  );
+  return res.output.trimEnd();
+}
+
+/** Player list: rcon `list` parsed for Java, fixture players in demo, empty for Bedrock/stopped. */
+export async function listMinecraftPlayers(id: string, deps: MinecraftDeps = {}): Promise<Player[]> {
+  const db = deps.db ?? getDb();
+  const { stack } = await minecraftStackOr404(id, db);
+  const docker = deps.docker === undefined ? safeDocker() : deps.docker;
+  if (!docker) return [];
+  const spec = await specFor(stack);
+  let containers: ContainerSummary[] = [];
+  try {
+    containers = await docker.listContainers();
+  } catch {
+    return [];
+  }
+  const running = containers.find((c) => c.composeProject === stack.composeProject && c.state === "running");
+  if (!running) return [];
+
+  if (docker.mode === "demo") return demoPlayers(stack.id);
+  if (spec.edition === "bedrock") return [];
+  try {
+    const res = await docker.execInContainer(running.id, ["rcon-cli", "list"], { timeoutMs: 5_000 });
+    const parsed = parsePlayerList(res.output);
+    if (!parsed) return [];
+    return parsed.names.map((name) => ({ name, uuid: "", online: true, op: false }));
+  } catch {
+    return [];
+  }
+}
+
+/** World backup: reuse the backups engine on the stack's volumes. */
+export async function backupMinecraftServer(id: string, deps: MinecraftDeps = {}): Promise<MinecraftBackup> {
+  const db = deps.db ?? getDb();
+  const { stack, project } = await minecraftStackOr404(id, db);
+  const view = await createBackup(
+    project.id,
+    { stackId: stack.id, volumes: "all", includeFiles: true, stopContainers: false },
+    { db, dataDir: deps.dataDir, userId: deps.userId, docker: deps.docker ?? undefined },
+  );
+  return { path: view.path ?? "", bytes: view.bytes ?? 0, createdAt: view.startedAt };
+}
+
+function safeDocker(): DockerClient | null {
+  try {
+    return getDocker();
+  } catch {
+    return null;
+  }
+}

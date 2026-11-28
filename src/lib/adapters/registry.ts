@@ -41,7 +41,7 @@ export const modules: readonly ModuleDefinition[] = [
     name: "Importers",
     description: "Bring over apps and projects from Dokploy or Umbrel.",
     icon: "download",
-    status: "coming-soon",
+    status: "available",
     adapter: "ImporterAdapter",
   },
   {
@@ -49,7 +49,7 @@ export const modules: readonly ModuleDefinition[] = [
     name: "Minecraft",
     description: "Run game servers, manage players and send console commands.",
     icon: "box",
-    status: "coming-soon",
+    status: "available",
     adapter: "MinecraftAdapter",
   },
   {
@@ -57,7 +57,7 @@ export const modules: readonly ModuleDefinition[] = [
     name: "MCP tools",
     description: "Let AI assistants operate your homelab through typed tools.",
     icon: "plug",
-    status: "coming-soon",
+    status: "available",
     adapter: "McpToolRegistry",
   },
 ];
