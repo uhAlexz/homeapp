@@ -76,7 +76,7 @@ import {
   Settings2,
   Shield as ReShield,
   Sidebar as ReSidebar,
-  Sparkles,
+  Sparkles as ReSparkles,
   Stop as ReStop,
   Sun as ReSun,
   TerminalSquare,
@@ -175,6 +175,7 @@ export const Gamepad: IconComponent = ReGamepad;
 export const Plug: IconComponent = RePlug;
 export const Server: IconComponent = ReServer;
 export const Monitor: IconComponent = ReMonitor;
+export const Sparkles: IconComponent = ReSparkles;
 
 // Resources
 export const Cpu: IconComponent = ReCpu;
@@ -200,7 +201,7 @@ export const LOGO_ICONS: Record<LogoPreset, IconComponent> = {
   leaf: Leaf,
   moon: Moon,
   mountain: ImageMountain,
-  sparkles: Sparkles,
+  sparkles: ReSparkles,
 };
 
 /** Look up a logo preset icon, falling back to the house (for non-render code; in JSX use <LogoGlyph>). */

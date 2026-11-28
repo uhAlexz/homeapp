@@ -1,7 +1,10 @@
 "use client";
 
 import { useEffect, useRef, type MouseEvent } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { AppIcon } from "@/components/app-icon";
+import { useContextMenuItems } from "@/components/context-menu";
 import {
   Cpu,
   Environment,
@@ -48,6 +51,7 @@ function isCardBackgroundClick(e: MouseEvent<HTMLElement>): boolean {
 
 export function ProjectCard({
   group: g,
+  href,
   pending,
   savingAuto = false,
   highlighted = false,
@@ -56,6 +60,8 @@ export function ProjectCard({
   onSaveAuto,
 }: {
   group: ProjectGroup;
+  /** Project page URL (registered projects): "Details" becomes a real link. */
+  href?: string;
   /** Action currently running for this group, if any. */
   pending: ContainerAction | undefined;
   /** "Save as project" request in flight. */
@@ -72,6 +78,31 @@ export function ProjectCard({
   const busy = pending !== undefined || savingAuto;
   const hasEnv = g.kind === "compose" && !!g.composePath && !!g.projectId;
   const ref = useRef<HTMLElement>(null);
+  const router = useRouter();
+
+  // Right-click on the card: the same actions as its buttons and "More" menu.
+  useContextMenuItems(
+    ref,
+    () => [
+      ...CONTAINER_ACTIONS.map((action) => {
+        const reason = disabledReason(action, g.containers);
+        return {
+          label: ACTION_LABEL[action],
+          icon: ACTION_ICON[action],
+          disabled: busy || reason !== null,
+          hint: !busy && reason ? reason : undefined,
+          onSelect: () => onAction(action),
+        };
+      }),
+      { type: "separator" },
+      { label: "Open details", icon: Settings, onSelect: () => (href ? router.push(href) : onOpen()) },
+      { label: "View logs", icon: Logs, disabled: g.containers.length === 0, onSelect: () => onOpen("logs") },
+      hasEnv && { label: "Environment", icon: Environment, onSelect: () => onOpen("environment") },
+      g.kind === "auto" &&
+        onSaveAuto && { label: "Save as project", icon: Plus, disabled: savingAuto, onSelect: onSaveAuto },
+    ],
+    { label: g.name },
+  );
 
   useEffect(() => {
     if (!highlighted) return;
@@ -184,14 +215,25 @@ export function ProjectCard({
         })}
 
         <div className="ml-auto flex items-center gap-0.5">
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-8 px-2.5 text-[13px] active:scale-[0.97] max-md:h-11"
-            onClick={() => onOpen()}
-          >
-            Details
-          </Button>
+          {href ? (
+            <Button
+              asChild
+              variant="ghost"
+              size="sm"
+              className="h-8 px-2.5 text-[13px] active:scale-[0.97] max-md:h-11"
+            >
+              <Link href={href}>Details</Link>
+            </Button>
+          ) : (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-8 px-2.5 text-[13px] active:scale-[0.97] max-md:h-11"
+              onClick={() => onOpen()}
+            >
+              Details
+            </Button>
+          )}
           <DropdownMenu modal={false}>
             <DropdownMenuTrigger asChild>
               <Button

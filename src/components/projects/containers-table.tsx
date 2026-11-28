@@ -2,7 +2,8 @@
 
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
-import { Containers, Logs, More, Search } from "@/components/icons";
+import { ContextMenuTarget, type ContextMenuEntryInput } from "@/components/context-menu";
+import { Containers, Copy, Logs, More, Search } from "@/components/icons";
 import { StatusDot } from "@/components/status-dot";
 import { Button } from "@/components/ui/button";
 import {
@@ -45,6 +46,7 @@ import {
   containerStateLabel,
   containerStats,
   containerStatus,
+  copyText,
   disabledReason,
   toastFailure,
   type ContainerAction,
@@ -54,12 +56,49 @@ import {
 // Containers of a group
 // ---------------------------------------------------------------------------
 
+function rowMenuItems(
+  c: ContainerSummary,
+  busy: boolean,
+  onAction: (action: ContainerAction, container: ContainerSummary) => void,
+  onLogs: (container: ContainerSummary) => void,
+): ContextMenuEntryInput[] {
+  return [
+    ...CONTAINER_ACTIONS.map((action) => {
+      const reason = disabledReason(action, [c], "container");
+      return {
+        label: ACTION_LABEL[action],
+        icon: ACTION_ICON[action],
+        disabled: busy || reason !== null,
+        hint: !busy && reason ? reason : undefined,
+        onSelect: () => onAction(action, c),
+      };
+    }),
+    { type: "separator" },
+    { label: "View logs", icon: Logs, onSelect: () => onLogs(c) },
+    {
+      label: "Copy container name",
+      icon: Copy,
+      onSelect: async () => {
+        if (await copyText(c.name)) toast.success("Copied container name");
+      },
+    },
+    {
+      label: "Copy container ID",
+      icon: Copy,
+      onSelect: async () => {
+        if (await copyText(c.id)) toast.success("Copied container ID");
+      },
+    },
+  ];
+}
+
 export function ContainersTable({
   containers,
   pending,
   onAction,
   onLogs,
   emptyHint,
+  emptyTitle = "No containers",
 }: {
   containers: ContainerSummary[];
   /** `${action}:${containerId}` while a single-container action runs; any value disables actions. */
@@ -67,6 +106,7 @@ export function ContainersTable({
   onAction: (action: ContainerAction, container: ContainerSummary) => void;
   onLogs: (container: ContainerSummary) => void;
   emptyHint: string;
+  emptyTitle?: string;
 }) {
   const showStats = containers.some((c) => {
     const s = containerStats(c);
@@ -74,7 +114,7 @@ export function ContainersTable({
   });
 
   if (containers.length === 0) {
-    return <EmptyState icon={Containers} title="No containers" description={emptyHint} />;
+    return <EmptyState icon={Containers} title={emptyTitle} description={emptyHint} />;
   }
 
   return (
@@ -112,7 +152,12 @@ export function ContainersTable({
             const stats = containerStats(c);
             const busy = pending !== null;
             return (
-              <TableRow key={c.id}>
+              <ContextMenuTarget
+                key={c.id}
+                label={c.name}
+                items={() => rowMenuItems(c, busy, onAction, onLogs)}
+              >
+              <TableRow data-testid={`container-row-${c.name}`}>
                 <TableCell className="pl-3">
                   <StatusDot status={containerStatus(c)} label={containerStateLabel(c)} />
                 </TableCell>
@@ -188,6 +233,7 @@ export function ContainersTable({
                   </DropdownMenu>
                 </TableCell>
               </TableRow>
+              </ContextMenuTarget>
             );
           })}
         </TableBody>

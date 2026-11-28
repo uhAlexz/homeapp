@@ -1,9 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { useSearchParams } from "next/navigation";
+import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
-import { Close, Folder, Plus, Projects, Search, Warning } from "@/components/icons";
+import { Close, Plus, Projects, Search, Upload, Warning } from "@/components/icons";
 import { PageBody, PageHeader } from "@/components/page-header";
 import { StatusDot } from "@/components/status-dot";
 import {
@@ -133,12 +134,40 @@ const CONTROL_H = "h-9 max-md:h-11";
 // SelectTrigger sizes via data-[size=default]:h-8 (higher specificity), so force the height.
 const SELECT_H = "h-9! max-md:h-11!";
 
+/** Registered projects have their own page; only auto ("Detected") groups and "Ungrouped" use the sheet. */
+function isSheetKey(key: string): boolean {
+  return key.startsWith("auto:") || key === "ungrouped";
+}
+
+/** Old sheet tabs → project page tabs. */
+function projectTabPath(tab: DetailTab | null | undefined): string {
+  switch (tab) {
+    case "logs":
+      return "/logs";
+    case "environment":
+      return "/environment";
+    case "settings":
+      return "/advanced";
+    default:
+      return "";
+  }
+}
+
+function projectPageHref(slugOrId: string, tab?: DetailTab | null, container?: string | null): string {
+  const base = `/projects/${encodeURIComponent(slugOrId)}${projectTabPath(tab)}`;
+  return tab === "logs" && container ? `${base}?container=${encodeURIComponent(container)}` : base;
+}
+
 // ---------------------------------------------------------------------------
 
 export function ProjectsView() {
+  const router = useRouter();
   const searchParams = useSearchParams();
-  const openKey = searchParams.get("open");
-  const tab = parseTab(searchParams.get("tab"));
+  const openParam = searchParams.get("open");
+  const rawTab = searchParams.get("tab");
+  /** The sheet only opens for auto/ungrouped groups; project ids redirect to their page. */
+  const openKey = openParam !== null && isSheetKey(openParam) ? openParam : null;
+  const tab = parseTab(rawTab);
   const logContainer = searchParams.get("container");
   const newParam = searchParams.get("new");
 
@@ -211,6 +240,12 @@ export function ProjectsView() {
     if (!openKey) pushedRef.current = false;
   }, [openKey]);
 
+  // Old `?open=<projectId>` links (v2 sheet) → the project page. The page resolves ids and slugs.
+  useEffect(() => {
+    if (openParam === null || isSheetKey(openParam)) return;
+    router.replace(projectPageHref(openParam, rawTab ? parseTab(rawTab) : null, logContainer));
+  }, [openParam, rawTab, logContainer, router]);
+
   const groups = useMemo(() => overview?.groups ?? [], [overview]);
   const allContainers = useMemo(() => groups.flatMap((g) => g.containers), [groups]);
   const openGroup = useMemo(
@@ -256,6 +291,11 @@ export function ProjectsView() {
   // -- URL state -------------------------------------------------------------
 
   function openDetail(key: string, nextTab?: DetailTab) {
+    const group = groups.find((g) => g.key === key);
+    if (group?.slug || !isSheetKey(key)) {
+      router.push(projectPageHref(group?.slug ?? key, nextTab ?? null));
+      return;
+    }
     const current = new URLSearchParams(window.location.search).get("open");
     const go = () => {
       const alreadyOpen = new URLSearchParams(window.location.search).has("open");
@@ -331,7 +371,7 @@ export function ProjectsView() {
   async function saveAutoGroup(g: ProjectGroup) {
     if (savingAuto.has(g.key)) return;
     setSavingAuto((prev) => new Set(prev).add(g.key));
-    const out = await apiFetch<{ project: { id: string; name: string } }>("/api/projects", {
+    const out = await apiFetch<{ project: { id: string; name: string; slug: string } }>("/api/projects", {
       json: {
         type: "compose",
         name: g.name,
@@ -350,23 +390,24 @@ export function ProjectsView() {
       toastFailure(out, `Couldn't save ${g.name} as a project.`);
       return;
     }
-    const id = out.data.project.id;
+    const { id, slug } = out.data.project;
+    const href = projectPageHref(slug || id);
     if (new URLSearchParams(window.location.search).get("open") === g.key) {
-      // The auto group's key disappears; keep the sheet on the new project.
-      writeSearchParams((p) => p.set("open", id));
+      // The auto group's key disappears: continue on the new project's page.
       toast.success(`Saved ${g.name} as a project`);
+      router.push(href);
     } else {
       setHighlightKey(id);
       toast.success(`Saved ${g.name} as a project`, {
-        action: { label: "Open", onClick: () => openDetail(id) },
+        action: { label: "Open", onClick: () => router.push(href) },
       });
     }
   }
 
-  /** Import / new folder succeeded: show it and open its detail sheet. */
+  /** Import / new folder succeeded: go to its page. */
   async function onCreated(project: CreatedProject) {
     await refresh();
-    openDetail(project.id);
+    router.push(projectPageHref(project.slug ?? project.id));
   }
 
   async function retry() {
@@ -430,12 +471,20 @@ export function ProjectsView() {
       <EmptyState
         icon={Projects}
         title="No projects yet"
-        description="Import a compose file or create a folder to start organising your containers."
+        description="Create a project to deploy an app, or import a compose file you already run."
         action={
-          <Button className={cn(CONTROL_H, "gap-1.5")} onClick={() => setNewDialog("compose")}>
-            <Plus size={16} aria-hidden />
-            Import compose file
-          </Button>
+          <div className="flex flex-wrap justify-center gap-2">
+            <Button asChild className={cn(CONTROL_H, "gap-1.5")}>
+              <Link href="/projects/new">
+                <Plus size={16} aria-hidden />
+                New project
+              </Link>
+            </Button>
+            <Button variant="outline" className={cn(CONTROL_H, "gap-1.5")} onClick={() => setNewDialog("compose")}>
+              <Upload size={16} aria-hidden />
+              Import compose file
+            </Button>
+          </div>
         }
       />
     );
@@ -462,6 +511,7 @@ export function ProjectsView() {
             pending={pending[g.key]}
             savingAuto={savingAuto.has(g.key)}
             highlighted={highlightKey === g.key}
+            href={g.slug ? projectPageHref(g.slug) : undefined}
             onAction={(a) => void runGroupAction(a, g)}
             onOpen={(t) => openDetail(g.key, t)}
             onSaveAuto={g.kind === "auto" ? () => void saveAutoGroup(g) : undefined}
@@ -475,24 +525,23 @@ export function ProjectsView() {
     <>
       <PageHeader
         title="Projects"
-        description="Compose stacks and folders, grouped the way you like."
+        description="Apps and clusters of stacks, grouped the way you like."
         actions={
           <>
             <Button
-              variant="outline"
-              className={cn(CONTROL_H, "gap-1.5")}
-              onClick={() => setNewDialog("folder")}
-            >
-              <Folder size={16} aria-hidden />
-              New folder
-            </Button>
-            <Button
               data-testid="add-project-button"
+              variant="outline"
               className={cn(CONTROL_H, "gap-1.5")}
               onClick={() => setNewDialog("compose")}
             >
-              <Plus size={16} aria-hidden />
+              <Upload size={16} aria-hidden />
               Import compose file
+            </Button>
+            <Button asChild className={cn(CONTROL_H, "gap-1.5")} data-testid="new-project-button">
+              <Link href="/projects/new">
+                <Plus size={16} aria-hidden />
+                New project
+              </Link>
             </Button>
           </>
         }

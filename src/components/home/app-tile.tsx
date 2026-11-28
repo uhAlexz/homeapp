@@ -48,8 +48,11 @@ export function AppTile({
 }) {
   const router = useRouter();
   const menuOpen = useRef(false);
-  const href = `/projects?open=${encodeURIComponent(group.key)}`;
-  const logsHref = `${href}&tab=logs`;
+  // Registered projects have their own page; detected/ungrouped groups still open the list's sheet.
+  const href = group.slug
+    ? `/projects/${encodeURIComponent(group.slug)}`
+    : `/projects?open=${encodeURIComponent(group.key)}`;
+  const logsHref = group.slug ? `${href}/logs` : `${href}&tab=logs`;
 
   const dimmed = group.status === "stopped" || group.status === "empty";
   const warning = group.status === "degraded";
@@ -118,7 +121,7 @@ export function AppTile({
         <ContextMenuSeparator />
         <ContextMenuItem onSelect={() => router.push(href)}>
           <Info size={16} aria-hidden />
-          Open details
+          Open project
         </ContextMenuItem>
         <ContextMenuItem onSelect={() => router.push(logsHref)}>
           <Logs size={16} aria-hidden />
@@ -129,10 +132,10 @@ export function AppTile({
   );
 }
 
-/** Final grid tile: dashed squircle that starts the "add compose project" flow. */
+/** Final grid tile: dashed squircle that starts the new project flow. */
 export function AddProjectTile() {
   return (
-    <Link href="/projects?new=compose" data-testid="home-add-project" className={TILE}>
+    <Link href="/projects/new" data-testid="home-add-project" className={TILE}>
       <span
         className={cn(
           FRAME,

@@ -28,6 +28,8 @@ const CONTROL = "h-9 max-md:h-11";
 export interface CreatedProject {
   id: string;
   name: string;
+  /** URL segment of the new project page (`/projects/<slug>`). */
+  slug?: string;
 }
 
 /** Focus after React has rendered the error (aria-invalid / alert) into the DOM. */

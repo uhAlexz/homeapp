@@ -22,13 +22,15 @@ import {
   CommandShortcut,
 } from "@/components/ui/command";
 import {
+  Apps,
   Containers,
   Debloat,
-  Folder,
   Home,
   Info,
   Logout,
   Palette,
+  Plug,
+  Plus,
   Projects,
   Restart,
   Settings,
@@ -94,9 +96,11 @@ export function CommandMenuProvider({ children }: { children: ReactNode }) {
 const PAGE_ICONS: Record<string, IconComponent> = {
   "/": Home,
   "/projects": Projects,
+  "/templates": Apps,
   "/debloat": Debloat,
   "/settings": Settings,
   "/settings/appearance": Palette,
+  "/settings/integrations": Plug,
   "/settings/account": User,
   "/settings/about": Info,
 };
@@ -108,11 +112,16 @@ function containerStatus(c: ContainerSummary): StatusDotStatus {
   return "stopped";
 }
 
+/** Registered projects → their page; detected/ungrouped groups → the list's sheet. */
 function projectHref(group: ProjectGroup): string {
+  if (group.slug) return `/projects/${encodeURIComponent(group.slug)}`;
   return `/projects?open=${encodeURIComponent(group.key)}`;
 }
 
 function containerHref(group: ProjectGroup, container: ContainerSummary): string {
+  if (group.slug) {
+    return `/projects/${encodeURIComponent(group.slug)}/logs?container=${encodeURIComponent(container.id)}`;
+  }
   return `/projects?open=${encodeURIComponent(group.key)}&tab=logs&container=${encodeURIComponent(container.id)}`;
 }
 
@@ -254,7 +263,7 @@ function CommandMenu({
               </div>
             ) : groups.length === 0 ? (
               <div className="px-2 py-1.5 text-sm text-muted-foreground">
-                No projects yet. Import a compose file to get started.
+                No projects yet. Create one to get started.
               </div>
             ) : (
               groups.map((group) => (
@@ -319,20 +328,28 @@ function CommandMenu({
               <span>Clean up disk</span>
             </CommandItem>
             <CommandItem
+              value="action new-project"
+              keywords={["New project", "create", "deploy", "compose", "folder"]}
+              onSelect={() => go("/projects/new")}
+            >
+              <Plus aria-hidden="true" />
+              <span>New project</span>
+            </CommandItem>
+            <CommandItem
               value="action import-compose"
-              keywords={["Import compose file", "docker-compose", "new project"]}
+              keywords={["Import compose file", "docker-compose", "existing"]}
               onSelect={() => go("/projects?new=compose")}
             >
               <Upload aria-hidden="true" />
               <span>Import compose file</span>
             </CommandItem>
             <CommandItem
-              value="action new-folder"
-              keywords={["New folder", "new project", "group"]}
-              onSelect={() => go("/projects?new=folder")}
+              value="action browse-templates"
+              keywords={["Templates", "apps", "catalog", "install"]}
+              onSelect={() => go("/templates")}
             >
-              <Folder aria-hidden="true" />
-              <span>New folder</span>
+              <Apps aria-hidden="true" />
+              <span>Browse templates</span>
             </CommandItem>
             <CommandItem
               value="action sign-out"

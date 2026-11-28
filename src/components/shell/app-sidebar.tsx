@@ -29,12 +29,14 @@ import {
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import {
+  Apps,
   ChevronsUpDown,
   Debloat,
   Home,
   Info,
   Logout,
   Palette,
+  Plug,
   Projects,
   Settings,
   User,
@@ -57,9 +59,11 @@ export interface ShellBrand {
 const NAV_ICONS: Record<string, IconComponent> = {
   "/": Home,
   "/projects": Projects,
+  "/templates": Apps,
   "/debloat": Debloat,
   "/settings": Settings,
   "/settings/appearance": Palette,
+  "/settings/integrations": Plug,
   "/settings/account": User,
   "/settings/about": Info,
 };

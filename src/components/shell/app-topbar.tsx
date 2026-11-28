@@ -18,12 +18,17 @@ import { Kbd } from "@/components/ui/kbd";
 import { Search } from "@/components/icons";
 import { useCommandMenu } from "@/components/command-menu";
 import { useModKey } from "@/components/shell/use-mod-key";
+import { useBreadcrumbOverride } from "@/components/shell/breadcrumbs";
 import { breadcrumbsFor } from "@/lib/nav";
 
-/** Dokploy-style top bar: sidebar toggle, breadcrumb trail, search. */
+/**
+ * Dokploy-style top bar: sidebar toggle, breadcrumb trail, search. Pages can replace the
+ * URL-derived trail with data-backed titles via `useBreadcrumbs()` (shell/breadcrumbs.tsx).
+ */
 export function AppTopbar() {
   const pathname = usePathname();
-  const crumbs = breadcrumbsFor(pathname);
+  const override = useBreadcrumbOverride(pathname);
+  const crumbs = override ?? breadcrumbsFor(pathname);
   const commandMenu = useCommandMenu();
   const shortcut = useModKey();
 
