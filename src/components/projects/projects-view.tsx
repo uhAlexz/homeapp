@@ -35,6 +35,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Toggle } from "@/components/ui/toggle";
 import type { ProjectGroup } from "@/lib/docker/types";
 import { useBeforeUnload } from "@/lib/api-client";
+import { mergeGroupStats, useLiveStats } from "@/lib/live-stats";
 import type { ProjectsOverview } from "@/lib/projects/service";
 import { cn } from "@/lib/utils";
 import { EmptyState, Spinner } from "./parts";
@@ -225,6 +226,12 @@ export function ProjectsView() {
     const t = window.setTimeout(() => setHighlightKey(null), HIGHLIGHT_MS);
     return () => window.clearTimeout(t);
   }, [highlightKey]);
+
+  useLiveStats(
+    useCallback((stats) => {
+      setOverview((prev) => (prev ? { ...prev, groups: mergeGroupStats(prev.groups, stats) } : prev));
+    }, []),
+  );
 
   useEffect(() => {
     // refresh() is invoked via .then so setState never runs synchronously

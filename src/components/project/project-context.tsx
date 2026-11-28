@@ -2,6 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { apiFetch } from "@/lib/api-client";
+import { sumContainerStats, useLiveStats } from "@/lib/live-stats";
 import type { ProjectDetail } from "@/lib/stacks/service";
 
 /**
@@ -38,6 +39,16 @@ export function ProjectProvider({ initial, children }: { initial: ProjectDetail;
       setStale(true);
     }
   }, []);
+
+  useLiveStats(
+    useCallback((stats) => {
+      setDetail((prev) => {
+        if (!prev.group) return prev;
+        const sum = sumContainerStats(prev.group.containers, stats);
+        return sum ? { ...prev, group: { ...prev.group, cpuPercent: sum.cpuPercent, memBytes: sum.memBytes } } : prev;
+      });
+    }, []),
+  );
 
   useEffect(() => {
     const tick = () => {

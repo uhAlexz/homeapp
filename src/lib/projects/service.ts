@@ -61,7 +61,7 @@ const COMPOSE_FILE_NAMES = new Set([
 // path; unreachable/slow calls resolve to null.
 // ---------------------------------------------------------------------------
 
-const STATS_TTL_MS = 4_000;
+const STATS_TTL_MS = 2_000;
 const STATS_TIMEOUT_MS = 2_500;
 const STATS_FILL_DEADLINE_MS = 2_500;
 const STATS_CONCURRENCY = 8;
@@ -126,6 +126,26 @@ async function collectStats(client: DockerClient, ids: string[]): Promise<Record
   }
   revalidateStats(client, ids);
   return Object.fromEntries(ids.map((id) => [id, statsCache.get(id)?.value ?? null] as const));
+}
+
+/**
+ * Instant per-container stats snapshot for `GET /api/stats` — serves whatever
+ * the cache holds (stale included, missing → null) and kicks a single-flight
+ * background revalidation so the next poll lands on fresh values. Never
+ * blocks: the one docker call is `listContainers` for the running id set.
+ */
+export async function liveStats(client: DockerClient): Promise<{
+  at: number;
+  stats: Record<string, ContainerStats | null>;
+}> {
+  const containers = await client.listContainers();
+  const running = containers.filter((c) => c.state === "running");
+  const ids = running.map((c) => c.id);
+  revalidateStats(client, ids);
+  return {
+    at: Date.now(),
+    stats: Object.fromEntries(ids.map((id) => [id, statsCache.get(id)?.value ?? null] as const)),
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -365,13 +385,26 @@ export async function createProject(
   // Compose: either a full import (composePath) or registering an auto group
   // by its composeProject label (composePath optional).
   let composePath: string | null = null;
-  let composeProject: string;
+  let composeProject: string | undefined;
   let name = input.name ?? "";
 
   if (input.composePath) {
-    const info = await inspectComposeFile(input.composePath);
+    const info = await inspectComposeFile(input.composePath).catch((err: unknown) => {
+      // With an explicit compose project name the path may point at a file
+      // Home can't read (e.g. a swarm service or a host path not mounted into
+      // the Home container). Keep it: grouping works off the label.
+      if (
+        input.composeProject &&
+        err instanceof ServiceError &&
+        (err.code === "file_missing" || err.code === "file_unreadable")
+      ) {
+        return null;
+      }
+      throw err;
+    });
     composePath = path.resolve(input.composePath);
-    composeProject = input.composeProject ?? info.composeProject;
+    composeProject = input.composeProject ?? info?.composeProject;
+    if (!composeProject) throw new ServiceError(400, "Compose file has no project name.");
     if (!name) name = composeProject;
   } else if (input.composeProject) {
     composeProject = input.composeProject;

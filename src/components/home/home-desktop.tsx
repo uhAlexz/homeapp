@@ -15,6 +15,7 @@ import type { DebloatPlan, ProjectGroup } from "@/lib/docker/types";
 import type { ContainerActionResult, ProjectsOverview } from "@/lib/projects/service";
 import { apiFetch } from "@/lib/api-client";
 import { applyGridOrder, moveKey, type GridPrefs } from "@/lib/grid-prefs";
+import { mergeGroupStats, useLiveStats } from "@/lib/live-stats";
 import { cn } from "@/lib/utils";
 import { AddProjectTile, AppTile, AppTileSkeleton } from "./app-tile";
 import {
@@ -116,6 +117,13 @@ export function HomeDesktop({ gridPrefs }: { gridPrefs: GridPrefs | null }) {
       else setLoadError(out.error);
     }
   }, []);
+
+  useLiveStats(
+    useCallback((stats) => {
+      if (inflight.current > 0) return; // don't fight an in-flight optimistic action
+      setOverview((prev) => (prev ? { ...prev, groups: mergeGroupStats(prev.groups, stats) } : prev));
+    }, []),
+  );
 
   const loadPlan = useCallback(async () => {
     if (signedOut.current) return;
