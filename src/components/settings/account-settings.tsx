@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { apiFetch, useBeforeUnload } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
 import { Field, SettingsSection } from "./settings-section";
+import { PasskeysSettings } from "./passkeys-settings";
 import { TOUCH, useHydrated } from "./use-settings";
 
 type PwField = "current" | "next" | "confirm";
@@ -87,6 +88,7 @@ export function AccountSettings({ username }: { username: string }) {
   };
 
   return (
+    <>
     <SettingsSection
       title="Password"
       description={
@@ -168,5 +170,7 @@ export function AccountSettings({ username }: { username: string }) {
         ) : null}
       </div>
     </SettingsSection>
+    <PasskeysSettings />
+    </>
   );
 }

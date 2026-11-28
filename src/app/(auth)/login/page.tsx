@@ -27,8 +27,11 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
     first(params.changed) === "1" ? "changed" : first(params.expired) === "1" ? "expired" : null;
 
   const db = getDb();
-  const existing = await db.select({ id: users.id }).from(users).limit(1);
+  const existing = await db.select({ username: users.username }).from(users).limit(2);
   if (existing.length === 0) redirect("/onboarding");
+  // Single-admin installs skip username typing: the form pre-fills it and
+  // focuses the password field behind a recent-account tile.
+  const account = existing.length === 1 ? { username: existing[0].username } : null;
 
   const store = await cookies();
   const token = store.get(SESSION_COOKIE)?.value;
@@ -58,7 +61,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
               {settings.loginMessage}
             </p>
           ) : null}
-          <LoginForm next={next} notice={notice} />
+          <LoginForm next={next} notice={notice} account={account} />
         </div>
       </div>
     </AuthScreen>
