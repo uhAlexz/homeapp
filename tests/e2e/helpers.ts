@@ -71,7 +71,7 @@ export async function submitLoginForm(
 ): Promise<void> {
   const username = page.getByLabel("Username", { exact: true });
   const password = page.getByLabel("Password", { exact: true });
-  const submit = page.getByRole("button", { name: "Sign in" });
+  const submit = page.getByRole("button", { name: "Sign in", exact: true });
   // Same hardening as scripts/smoke.mjs: if the first fill landed before
   // hydration (value reset by React), retype into the hydrated inputs.
   for (let attempt = 0; attempt < 3; attempt++) {

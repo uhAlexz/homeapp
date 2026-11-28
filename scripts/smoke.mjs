@@ -171,7 +171,7 @@ async function loginFlow(page) {
   // dispatched before React attaches onChange handlers.
   await page.locator("#login-username").pressSequentially(USER.username, { delay: 10 });
   await page.locator("#login-password").pressSequentially(USER.password, { delay: 10 });
-  const btn = page.getByRole("button", { name: "Sign in" });
+  const btn = page.getByRole("button", { name: "Sign in", exact: true });
   for (let i = 0; i < 60; i++) {
     if (await btn.isEnabled().catch(() => false)) break;
     await page.waitForTimeout(250);

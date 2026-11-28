@@ -17,7 +17,7 @@ test.describe("auth", () => {
     await page.goto("/");
     await expect(page).toHaveURL(pathIs("/login"));
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(INSTANCE_TITLE);
-    await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Sign in", exact: true })).toBeVisible();
     await expectNoHorizontalOverflow(page, "/login");
     await saveScreenshot(page, testInfo, "login");
   });
@@ -51,7 +51,7 @@ test.describe("auth", () => {
       page.getByRole("alert").filter({ hasText: "Incorrect username or password" }),
     ).toBeVisible();
     await expect(page).toHaveURL(pathIs("/login"));
-    await expect(page.getByRole("button", { name: "Sign in" })).toBeEnabled();
+    await expect(page.getByRole("button", { name: "Sign in", exact: true })).toBeEnabled();
   });
 
   test("/onboarding redirects to /login once an admin exists", async ({ anonContext, page }) => {
@@ -82,7 +82,7 @@ test.describe("auth", () => {
       await signOutViaUi(page);
 
       await expect(page).toHaveURL(pathIs("/login"), { timeout: 15_000 });
-      await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Sign in", exact: true })).toBeVisible();
 
       // The session is gone: app routes bounce back to /login.
       await page.goto("/projects");
