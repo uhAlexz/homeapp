@@ -260,15 +260,17 @@ export function DebloatView({ demoMode }: { demoMode: boolean }) {
     // removal can orphan new items, which is what "keeps finding more" was).
     // The dialog stays open showing live progress.
     let job: CleanupJobView | null = null;
+    let pollFailures = 0;
     for (;;) {
       await new Promise((r) => setTimeout(r, 900));
       const poll = await apiFetch<CleanupJobView>(`/api/debloat/cleanup/${start.data.jobId}`);
       if (!poll.ok && poll.status === 401) return;
       if (poll.ok && poll.data) {
+        pollFailures = 0;
         job = poll.data;
         setCleanProgress({ done: job.doneItems, total: Math.max(job.totalItems, job.doneItems) });
         if (job.status !== "running") break;
-      }
+      } else if (++pollFailures >= 10) break; // server restarted → job is gone
     }
 
     cleaningRef.current = false;
@@ -279,7 +281,7 @@ export function DebloatView({ demoMode }: { demoMode: boolean }) {
 
     if (!job || job.status === "error" || !job.result) {
       toast.error("Couldn't clean up", {
-        description: job?.error ?? "The cleanup job finished without a result.",
+        description: job?.error ?? "The cleanup stopped before it finished — rescan to see what's left.",
         duration: ERROR_TOAST_MS,
       });
       if (job?.plan) applyPlan(job.plan);
