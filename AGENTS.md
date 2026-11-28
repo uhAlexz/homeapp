@@ -274,6 +274,56 @@ editor, Git, existing file) → deploy with live log.
 
 **eslint**: `^_`-prefixed params are allowed-unused (config override) for interface-conformance signatures.
 
+### Phase 4 design (importers, MCP, Minecraft)
+
+**Importers** (`src/lib/importers/`): Dokploy via HTTP API (base URL + API key → scan compose services,
+fetch compose file + env → `DiscoveredApp`s); Umbrel via app-data dir scan (`<dataPath>/<app>/docker-compose.yml`
++ env). `apply` creates a project + stack per selected app — Dokploy as `inline` (fetched content), Umbrel as
+`local` (existing path). UI at `/modules/importers`: source picker → connect form → scanned app checklist → apply →
+summary. Demo mode: fixture plans, no network.
+
+**MCP server**: JSON-RPC over `POST /api/mcp` using `@modelcontextprotocol/sdk`. initialize / tools/list /
+tools/call over the in-memory `McpToolRegistry`. Auth: session cookie OR `Authorization: Bearer $HOME_MCP_TOKEN`.
+Tools registered server-side wrap existing services (list_projects, get_project, deploy_stack, cancel_deployment,
+debloat_scan, debloat_cleanup [confirm], list_backups, create_backup [confirm], list_domains). Destructive tools
+carry `requiresConfirmation`; `ctx.confirmed` comes from a `confirm: true` arg.
+
+**Minecraft** (`src/lib/minecraft/`): a server = an inline stack in the auto-created "Minecraft" project using
+`itzg/minecraft-server` (env EULA/TYPE/VERSION/MEMORY/RCON). `execInContainer` runs `rcon-cli` for console commands
+and `list` for players; world backup reuses the backup engine. Module page `/modules/minecraft`: server cards
+(status, players, version), create dialog, start/stop/restart (stack actions), console input, backup button.
+Demo mode: fixture servers, mock rcon responses.
+
+### Phase 4 design (importers, MCP, Minecraft)
+
+**Importers** (`src/lib/importers/`): Dokploy via HTTP API (`baseUrl` + API key → `project.all` → per-project
+services → fetch compose + env → `DiscoveredApp[]`); Umbrel via app-data dir scan (`<dataPath>/<app>/` with
+`docker-compose.yml` + optional `exports.sh` env). `apply` creates one project + stack per selected app — Dokploy
+`inline` (fetched content), Umbrel `local` (existing path). UI `/modules/importers`: source picker → connect form
+→ scanned app checklist → apply → per-app summary. Demo mode: fixture plans, no network / no real fs outside dataDir.
+
+**MCP server**: `POST /api/mcp` JSON-RPC (initialize, tools/list, tools/call) over the in-memory
+`McpToolRegistry` (`src/lib/adapters/mcp.ts`). Auth: session cookie OR `Authorization: Bearer $HOME_MCP_TOKEN`.
+Tools registered in `src/lib/mcp/tools.ts` wrap existing services: list_projects, get_project, deploy_stack,
+cancel_deployment, debloat_scan, debloat_cleanup, list_backups, create_backup, list_domains. Destructive tools set
+`requiresConfirmation`; `ctx.confirmed` from `{confirm: true}` input field. `/modules/mcp-tools` page lists tools.
+
+**Minecraft** (`src/lib/minecraft/`): a server = an inline stack in the auto-created "Minecraft" project using
+`itzg/minecraft-server` (env: EULA=TRUE, TYPE, VERSION, MEMORY, ENABLE_RCON). `execInContainer` runs `rcon-cli`
+for console + `list` for players. Module page `/modules/minecraft`: server cards (status, players, version, port),
+create dialog (name/edition/type/version/memory), start/stop/restart via stack actions, console box, backup button
+(reuses backups engine on the stack's volumes). Demo mode: fixture servers + mock rcon output.
+
 ### Shipping Home itself
 `Dockerfile` (node:22-bookworm-slim + docker CLI + compose plugin, standalone output, `HOME_DATA_DIR=/data`, healthcheck)
 and an example `compose.yaml` mounting `/var/run/docker.sock` and `./data:/data`.
+
+<!-- BEGIN:nextjs-agent-rules -->
+
+## This is NOT the Next.js you know
+
+This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
+
+This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
+
+<!-- END:nextjs-agent-rules -->

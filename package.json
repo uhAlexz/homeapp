@@ -19,6 +19,7 @@
     "@fontsource-variable/geist": "5.3.0",
     "@fontsource-variable/geist-mono": "5.3.0",
     "@lezer/highlight": "1.2.5",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@radix-ui/react-dismissable-layer": "1.2.1",
     "@uiw/react-codemirror": "4.25.12",
     "better-sqlite3": "12.11.1",

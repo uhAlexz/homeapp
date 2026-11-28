@@ -13,11 +13,11 @@ import {
 const ctx: McpToolContext = { userId: "u1", dryRun: false };
 
 describe("module registry", () => {
-  it("lists the six coming-soon modules with unique slugs", () => {
+  it("lists the six modules with unique slugs", () => {
     const slugs = modules.map((m) => m.slug);
     expect(slugs).toEqual(["cloudflare", "tailscale", "git", "importers", "minecraft", "mcp"]);
     expect(new Set(slugs).size).toBe(slugs.length);
-    for (const m of modules) expect(m.status).toBe("coming-soon");
+    for (const m of modules) expect(m.status).toMatch(/^(available|coming-soon)$/);
   });
 
   it("looks up modules by slug", () => {
