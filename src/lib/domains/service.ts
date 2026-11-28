@@ -19,6 +19,7 @@ import { domains, integrations, projects, stacks, type Domain, type Integration,
 import { enqueueDeployment, toDeploymentView, type DeploymentView } from "@/lib/deploy/engine";
 import { getDocker, type DockerClient } from "@/lib/docker";
 import type { ContainerPort } from "@/lib/docker/types";
+import { workloadKey } from "@/lib/docker/types";
 import { ServiceError } from "@/lib/errors";
 import { getIntegrationSecret } from "@/lib/integrations/service";
 import { notify } from "@/lib/notifications/service";
@@ -794,7 +795,7 @@ export async function listProjectDomains(projectIdOrSlug: string, deps: DomainDe
 async function usedPortsElsewhere(docker: DockerClient, composeProject: string): Promise<Map<number, string>> {
   const used = new Map<number, string>();
   for (const c of await dockerCall("Could not list containers", () => docker.listContainers())) {
-    if (c.composeProject === composeProject) continue;
+    if (workloadKey(c) === composeProject) continue;
     for (const p of c.ports ?? []) {
       if (p.publicPort && p.type === "tcp" && !used.has(p.publicPort)) used.set(p.publicPort, c.name);
     }
@@ -1410,7 +1411,7 @@ export async function checkDomain(id: string, deps: DomainDeps = {}): Promise<Do
     const containers = await dockerCall("Could not list containers", () => docker.listContainers());
     const published = containers.some(
       (c) =>
-        (stack ? c.composeProject === stack.composeProject : true) &&
+        (stack ? workloadKey(c) === stack.composeProject : true) &&
         (c.ports ?? []).some((p: ContainerPort) => p.publicPort === row.hostPort && p.privatePort === row.containerPort),
     );
     const fresh = await setDomainStatus(

@@ -19,6 +19,7 @@ import {
 } from "@/lib/db/schema";
 import { getDocker, type DockerClient } from "@/lib/docker";
 import type { ContainerSummary, ProjectGroup, StackSummary } from "@/lib/docker/types";
+import { workloadKey } from "@/lib/docker/types";
 import { ServiceError } from "@/lib/errors";
 import { isDeploymentActive, toDeploymentView, type DeploymentView } from "@/lib/deploy/engine";
 import { parseEnv, updateEnvText, validateEnvKey, type EnvEntry } from "@/lib/projects/env-file";
@@ -226,7 +227,7 @@ export async function loadStackDetail(id: string, deps: StackDeps = {}): Promise
   const overview = await loadGroups(db, deps.docker ?? getDocker());
   const group = overview.groups.find((g) => g.projectId === project.id);
   const summary = group?.stacks.find((s) => s.id === id) ?? null;
-  const containers = (group?.containers ?? []).filter((c) => c.composeProject === stack.composeProject);
+  const containers = (group?.containers ?? []).filter((c) => workloadKey(c) === stack.composeProject);
   const recent = await listStackDeployments(id, { limit: 10 }, db);
   return { stack: toStackView(stack), project, summary, containers, deployments: recent.map(toDeploymentView) };
 }
@@ -261,7 +262,10 @@ export async function deriveComposeProject(
   const taken = new Set(takenRows.map((r) => r.cp));
   if (docker) {
     try {
-      for (const c of await docker.listContainers()) if (c.composeProject) taken.add(c.composeProject);
+      for (const c of await docker.listContainers()) {
+        const key = workloadKey(c);
+        if (key) taken.add(key);
+      }
     } catch {
       /* docker unreachable: DB uniqueness still holds */
     }

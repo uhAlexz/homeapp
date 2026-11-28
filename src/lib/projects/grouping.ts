@@ -94,15 +94,19 @@ export function groupContainers(input: GroupingInput): ProjectGroup[] {
 
   for (const c of containers) {
     const manualId = manual.get(c.name);
-    const stack = c.composeProject ? stackOwner.get(c.composeProject) : undefined;
+    // Workload key: compose project label, else swarm service name (swarm task
+    // containers carry no compose labels; the service name groups all replicas
+    // and survives redeploys since task ids change).
+    const key = c.composeProject ?? c.swarmService;
+    const stack = key ? stackOwner.get(key) : undefined;
     if (manualId) registered.get(manualId)!.push(c);
     else if (stack) {
       registered.get(stack.projectId)!.push(c);
       perStack.get(stack.id)!.push(c);
-    } else if (c.composeProject) {
-      const list = auto.get(c.composeProject) ?? [];
+    } else if (key) {
+      const list = auto.get(key) ?? [];
       list.push(c);
-      auto.set(c.composeProject, list);
+      auto.set(key, list);
     } else ungrouped.push(c);
   }
 

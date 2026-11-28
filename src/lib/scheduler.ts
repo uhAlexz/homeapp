@@ -10,6 +10,7 @@ import { executeCleanup } from "@/lib/debloat/execute";
 import { enqueueDeployment, waitForDeployment, type DeployAction, type EngineDeps } from "@/lib/deploy/engine";
 import { getDocker, type DockerClient } from "@/lib/docker";
 import type { ContainerSummary } from "@/lib/docker/types";
+import { workloadKey } from "@/lib/docker/types";
 import { ServiceError } from "@/lib/errors";
 import { formatBytes } from "@/lib/format";
 import { notify } from "@/lib/notifications/service";
@@ -183,7 +184,7 @@ async function scopedContainers(db: Db, s: Schedule, docker: DockerClient): Prom
   const all = await docker.listContainers();
   if (s.stackId) {
     const [st] = await db.select({ cp: stacks.composeProject }).from(stacks).where(eq(stacks.id, s.stackId)).limit(1);
-    return st ? all.filter((c) => c.composeProject === st.cp) : [];
+    return st ? all.filter((c) => workloadKey(c) === st.cp) : [];
   }
   if (s.projectId) {
     const cps = new Set(
@@ -192,7 +193,10 @@ async function scopedContainers(db: Db, s: Schedule, docker: DockerClient): Prom
     const manual = new Set(
       (await db.select({ name: projectContainers.containerName }).from(projectContainers).where(eq(projectContainers.projectId, s.projectId))).map((r) => r.name),
     );
-    return all.filter((c) => (c.composeProject ? cps.has(c.composeProject) : manual.has(c.name)));
+    return all.filter((c) => {
+      const key = workloadKey(c);
+      return key ? cps.has(key) : manual.has(c.name);
+    });
   }
   return [];
 }

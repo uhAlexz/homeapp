@@ -85,6 +85,9 @@ function toSummary(c: any): ContainerSummary {
           composeConfigFiles: labels["com.docker.compose.project.config_files"],
         }
       : {}),
+    ...(labels["com.docker.swarm.service.name"]
+      ? { swarmService: labels["com.docker.swarm.service.name"] }
+      : {}),
     ...(ports.length > 0 ? { ports } : {}),
   };
 }

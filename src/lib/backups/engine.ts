@@ -8,6 +8,7 @@ import { getDb, type Db } from "@/lib/db/client";
 import { backups, deployments, projects, stacks, type Backup, type Project, type Stack } from "@/lib/db/schema";
 import { getDocker, type DockerClient } from "@/lib/docker";
 import type { ContainerSummary, EphemeralMount } from "@/lib/docker/types";
+import { workloadKey } from "@/lib/docker/types";
 import { ServiceError } from "@/lib/errors";
 import { notify } from "@/lib/notifications/service";
 import { backupConfig, HELPER_BACKUP_MOUNT, toHostPath, type BackupConfig } from "./config";
@@ -270,7 +271,7 @@ export async function resolveBackupVolumes(
   const [df, mine] = await Promise.all([
     dockerCall(docker.diskUsage(), "Couldn't read Docker volumes."),
     dockerCall(docker.listContainers(), "Couldn't list containers.").then((all) =>
-      all.filter((c) => c.composeProject === stack.composeProject),
+      all.filter((c) => workloadKey(c) === stack.composeProject),
     ),
   ]);
 

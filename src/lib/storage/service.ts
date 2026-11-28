@@ -1,5 +1,6 @@
 import { getDocker, type DockerClient } from "@/lib/docker";
 import type { ContainerInspectInfo, ContainerMount, ContainerSummary, VolumeInfo } from "@/lib/docker/types";
+import { workloadKey } from "@/lib/docker/types";
 import type { Db } from "@/lib/db/client";
 import { loadProjectDetail } from "@/lib/stacks/service";
 import type {
@@ -64,7 +65,8 @@ export function buildProjectStorage(input: BuildStorageInput): ProjectStorage {
   let tmpfsMounts = 0;
 
   for (const c of [...input.containers].sort(byName)) {
-    const stack = c.composeProject ? stackByProject.get(c.composeProject) : undefined;
+    const stackKey = workloadKey(c);
+    const stack = stackKey ? stackByProject.get(stackKey) : undefined;
     const key = stack?.id ?? null;
     if (!groups.has(key)) groups.set(key, { stackId: null, name: OTHER_GROUP, composeProject: null, containers: [] });
     const inspected = input.inspects.get(c.id);

@@ -21,6 +21,7 @@ import {
   type Stack,
 } from "@/lib/db/schema";
 import { getDocker, type DockerClient } from "@/lib/docker";
+import { workloadKey } from "@/lib/docker/types";
 import { ServiceError } from "@/lib/errors";
 import { gitSteps } from "@/lib/git/steps";
 import { notify } from "@/lib/notifications/service";
@@ -449,7 +450,7 @@ async function resolvePendingDomains(job: Job, stack: Stack | null, status: Depl
     let dockerError: string | null = null;
     try {
       for (const c of await job.docker.listContainers()) {
-        if (c.composeProject !== stack?.composeProject) continue;
+        if (workloadKey(c) !== stack?.composeProject) continue;
         for (const p of c.ports ?? []) {
           if (p.publicPort) bound.add(`${p.publicPort}:${p.privatePort}`);
         }

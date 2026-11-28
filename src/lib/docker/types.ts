@@ -25,6 +25,8 @@ export interface ContainerSummary {
   composeProject?: string;
   composeService?: string;
   composeConfigFiles?: string;
+  /** com.docker.swarm.service.name — set on Swarm task containers (they have no compose labels). */
+  swarmService?: string;
   /** Published/exposed ports; omitted when the container has none. */
   ports?: ContainerPort[];
 }
@@ -34,6 +36,16 @@ export interface ContainerPort {
   publicPort?: number;
   type: "tcp" | "udp";
   ip?: string;
+}
+
+/**
+ * Identity a stack can own: the compose project label, or the swarm service
+ * name for Swarm task containers (which carry no compose labels). Task
+ * names change every redeploy; the service name is stable and groups all
+ * replicas.
+ */
+export function workloadKey(c: Pick<ContainerSummary, "composeProject" | "swarmService">): string | undefined {
+  return c.composeProject ?? c.swarmService;
 }
 
 export interface ContainerStats {

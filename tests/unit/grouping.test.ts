@@ -196,4 +196,36 @@ describe("groupContainers with v3 stacks", () => {
     const groups = groupContainers({ containers: [], stats: {}, projects: [proj("p", "Empty", "compose")], assignments: [], stacks: [] });
     expect(groups[0]).toMatchObject({ kind: "folder", composeProject: null, stacks: [], status: "empty" });
   });
+
+  it("groups swarm task containers by service name and lets a stack own the service", () => {
+    const groups = groupContainers({
+      containers: [
+        // Two replicas of one service + a single-replica service: task ids
+        // differ but the service name is the stable workload key.
+        c("svc-api.1.aaa", { swarmService: "svc-api" }),
+        c("svc-api.2.bbb", { swarmService: "svc-api", state: "exited" }),
+        c("dokploy-traefik.1.ccc", { swarmService: "dokploy-traefik" }),
+        c("plain-compose", { composeProject: "myapp" }),
+        c("orphan"),
+      ],
+      stats: {},
+      projects: [proj("p-swarm", "My Swarm App", "folder"), proj("p-compose", "Compose App", "folder")],
+      assignments: [],
+      stacks: [
+        stack("swarm-stack", "p-swarm", "svc-api", 1),
+        stack("compose-stack", "p-compose", "myapp", 1),
+      ],
+    });
+    const byKey = Object.fromEntries(groups.map((g) => [g.key, g]));
+
+    const swarm = byKey["p-swarm"];
+    expect(swarm.containers.map((x) => x.name)).toEqual(["svc-api.1.aaa", "svc-api.2.bbb"]);
+    expect(swarm.status).toBe("partial");
+    expect(swarm.stacks[0]).toMatchObject({ composeProject: "svc-api", containerCount: 2, runningCount: 1 });
+
+    // Unowned services auto-group under the service name like compose projects.
+    expect(byKey["auto:dokploy-traefik"]).toMatchObject({ kind: "auto", name: "dokploy-traefik", total: 1 });
+    expect(byKey["p-compose"].containers.map((x) => x.name)).toEqual(["plain-compose"]);
+    expect(byKey["ungrouped"].containers.map((x) => x.name)).toEqual(["orphan"]);
+  });
 });

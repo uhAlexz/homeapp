@@ -27,6 +27,7 @@ import {
 } from "@/lib/deploy/engine";
 import { getDocker } from "@/lib/docker";
 import type { ContainerSummary, DockerClient } from "@/lib/docker/types";
+import { workloadKey } from "@/lib/docker/types";
 import { ServiceError } from "@/lib/errors";
 import { latestDeploymentRows } from "@/lib/projects/service";
 import {
@@ -373,7 +374,7 @@ async function toServerView(
   docker: DockerClient | null,
 ): Promise<MinecraftServer> {
   const spec = await specFor(stack);
-  const mine = containers.filter((c) => c.composeProject === stack.composeProject);
+  const mine = containers.filter((c) => workloadKey(c) === stack.composeProject);
   const running = mine.find((c) => c.state === "running");
   const status = statusFor(mine, deploying);
   const players = status === "running" ? await playersFor(spec, stack, mine, docker) : { online: 0, max: spec.maxPlayers ?? (spec.edition === "bedrock" ? 10 : 20) };
@@ -537,7 +538,7 @@ async function runningContainerOr409(
       hint: err instanceof Error ? err.message : undefined,
     });
   }
-  const running = containers.find((c) => c.composeProject === stack.composeProject && c.state === "running");
+  const running = containers.find((c) => workloadKey(c) === stack.composeProject && c.state === "running");
   if (!running) {
     throw new ServiceError(409, `${stack.name} isn't running.`, {
       code: "not_running",
@@ -662,7 +663,7 @@ export async function listMinecraftPlayers(id: string, deps: MinecraftDeps = {})
   } catch {
     return [];
   }
-  const running = containers.find((c) => c.composeProject === stack.composeProject && c.state === "running");
+  const running = containers.find((c) => workloadKey(c) === stack.composeProject && c.state === "running");
   if (!running) return [];
 
   if (docker.mode === "demo") return demoPlayers(stack.id);
