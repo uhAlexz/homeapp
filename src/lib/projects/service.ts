@@ -728,6 +728,10 @@ export function clampTail(tail: number | undefined): number {
   return Math.min(LOG_TAIL_MAX, Math.max(LOG_TAIL_MIN, Math.floor(tail)));
 }
 
+// ANSI escape sequences (colors, cursor moves, erase-line) — docker logs from
+// tty:true containers (e.g. itzg minecraft) carry them raw and render as junk.
+const ANSI_ESCAPE = /[\x1b\x9b][[\]()#;?]*(?:[0-9]{1,4}(?:;[0-9]{0,4})*)?[0-9A-ORZcf-nqry=><]/g;
+
 export async function containerLogs(
   id: string,
   tail: number | undefined,
@@ -738,5 +742,5 @@ export async function containerLogs(
   const c = containers.find((x) => x.id === id || x.name === id);
   if (!c) throw new ServiceError(404, "Container not found.");
   const lines = await client.logs(c.id, { tail: clampTail(tail), ...(since !== undefined ? { since } : {}) });
-  return { lines };
+  return { lines: lines.map((l) => ({ ...l, text: l.text.replace(ANSI_ESCAPE, "") })) };
 }
