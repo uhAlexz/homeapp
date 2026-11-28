@@ -249,19 +249,23 @@ describe("files service (local stack + volume via injectable docker helper)", ()
     const mounts = calls[0].mounts ?? [];
     expect(mounts[0]).toMatchObject({ source: extDir, target: "/mnt", readOnly: true });
     expect(mounts).toContainEqual(
-      expect.objectContaining({ source: "/srv/mc", target: "/mnt/volumes/container", type: "bind", readOnly: true }),
+      expect.objectContaining({ source: "/srv/mc", target: "/volumes/container", type: "bind", readOnly: true }),
     );
     expect(mounts).toContainEqual(
       expect.objectContaining({
         source: `${localStack.composeProject}_mcdata`,
-        target: "/mnt/volumes/data",
+        target: "/volumes/data",
         type: "volume",
       }),
     );
     // Relative binds resolve against the compose file's folder.
     expect(mounts).toContainEqual(
-      expect.objectContaining({ source: path.join(extDir, "relcfg"), target: "/mnt/volumes/cfg", type: "bind" }),
+      expect.objectContaining({ source: path.join(extDir, "relcfg"), target: "/volumes/cfg", type: "bind" }),
     );
+    // `volumes/<seg>` paths map to the top-level mounts, not under /mnt.
+    calls.length = 0;
+    await listFiles({ stack: localStack.id }, "volumes/data", deps);
+    expect(calls[0].env?.HOME_TARGET).toBe("/volumes/data");
   });
 
   it("mounts a named volume at /mnt for volume=<name>", async () => {

@@ -180,10 +180,12 @@ export interface ResolvedFileTarget {
 const VOLUMES_SEG = "volumes";
 
 /**
- * Mounts for a local stack's declared volumes, one per (service, volume):
- * `{root}/volumes/<basename-of-target>` inside the helper. Named volumes get
- * the compose-project prefix Docker gives them; relative binds resolve
- * against the compose file's folder.
+ * Mounts for a local stack's declared volumes, one per (service, volume),
+ * at `/volumes/<basename-of-target>` inside the helper — TOP-LEVEL mounts,
+ * because Docker can't create mountpoints inside a read-only parent mount
+ * (the compose dir itself mounts ro on read ops). Named volumes get the
+ * compose-project prefix Docker gives them; relative binds resolve against
+ * the compose file's folder.
  */
 function composeVolumeMounts(text: string, composeDir: string, composeProject: string | null): EphemeralMount[] {
   const parsed = parseCompose(text);
@@ -204,7 +206,7 @@ function composeVolumeMounts(text: string, composeDir: string, composeProject: s
       let seg = base;
       for (let i = 2; used.has(seg); i++) seg = `${base}-${i}`;
       used.add(seg);
-      const target = `${HELPER_MOUNT}/${VOLUMES_SEG}/${seg}`;
+      const target = `/${VOLUMES_SEG}/${seg}`;
       if (mounts.some((m) => m.source === source && m.target === target)) continue;
       mounts.push({ source, target, type: v.type === "bind" ? "bind" : "volume" });
     }
@@ -495,7 +497,12 @@ function helperBackend(
 ): FileBackend {
   const image = (deps.helperImage ?? process.env.HOME_FILES_IMAGE ?? "").trim() || DEFAULT_HELPER_IMAGE;
   const staging = backupConfig({ dataDir: deps.dataDir, backupDir: deps.backupDir });
-  const target = (rel: string) => `${HELPER_MOUNT}${rel ? `/${rel}` : ""}`;
+  // Volume mounts live at top-level /volumes/<seg> (see composeVolumeMounts):
+  // paths under `volumes/` map there, everything else stays under /mnt.
+  const target = (rel: string) =>
+    extraMounts.length > 0 && (rel === VOLUMES_SEG || rel.startsWith(`${VOLUMES_SEG}/`))
+      ? `/${rel}`
+      : `${HELPER_MOUNT}${rel ? `/${rel}` : ""}`;
 
   async function run(
     script: string,
@@ -553,6 +560,11 @@ function helperBackend(
           bytes: isDir ? 0 : Number.isFinite(bytes) ? bytes : 0,
           mtime: Number.isFinite(mtime) ? new Date(mtime * 1000).toISOString() : new Date(0).toISOString(),
         });
+      }
+      // `volumes` lives outside /mnt — surface it in the root listing so the
+      // mounted volume tree is discoverable from the compose dir root.
+      if (rel === "" && extraMounts.length > 0 && !entries.some((e) => e.name === VOLUMES_SEG)) {
+        entries.push({ name: VOLUMES_SEG, type: "dir", bytes: 0, mtime: new Date().toISOString() });
       }
       return entries;
     },
