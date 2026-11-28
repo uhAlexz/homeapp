@@ -118,3 +118,103 @@ meta strings, no decorative gradients in chrome. Empty states say what to do nex
   sub-pages built from shadcn `Card`s (title, description, form, footer with save).
 - Umbrel: desktop greeting + widgets + app grid + dock; right-click app icon → Start / Stop / Restart / Details / Logs;
   stopped apps dimmed with a pause glyph; login = big logo + greeting over the wallpaper.
+
+## Platform v3 (design — source of truth for upcoming work)
+
+### Roadmap (build in this order)
+1. **Foundation v3**: schema (stacks, deployments, integrations, domains, schedules, backups), secrets, compose runner,
+   deployment engine, grouping over stacks, API skeleton.
+2. **In parallel**: (a) UI primitives — global custom context menu, Calendar/DatePicker/TimePicker/CronInput, Combobox,
+   no native `<select>`; (b) Project page v3 + create project/stack; (c) Templates; (d) Integrations hub + Onboarding v2 + tour.
+3. Git deploys; Domains (Cloudflare Tunnel, Tailscale Serve, host port); Backups; Schedules.
+4. Importers (Dokploy/Umbrel) + MCP server; Minecraft.
+
+### Model
+- **Project** (`projects`) = what the user thinks of as an app or a cluster. It contains one or more **stacks**
+  (compose projects) and optionally manually assigned containers (the old "folder" behaviour, `project_containers`).
+  A "cluster" is simply a project with several stacks. `projects.kind`/`compose_project`/`compose_path` are legacy:
+  migration 000N creates one stack per old compose project and keeps the columns nullable/unused.
+- **Stack** (`stacks`): `id, project_id fk cascade, name, slug (unique per project), compose_project (unique, = docker
+  label com.docker.compose.project), source 'local'|'inline'|'template'|'git', compose_path, managed bool,
+  template_id, git json (provider integration id, repo, branch, compose_file, auto_deploy, poll_interval_min,
+  webhook_secret_enc, last_commit_sha), created_at, updated_at`.
+  - `managed = true` (inline/template/git): files live in `HOME_DATA_DIR/projects/<project-slug>/<stack-slug>/`
+    (`compose.yaml`, `.env`, git checkout in `src/`). Home writes them and runs compose.
+  - `local`: user's existing compose file path; Home can still run up/down/pull on it.
+- **Grouping**: a project's containers = containers whose compose label matches any of its stacks + manual
+  assignments. Unregistered compose labels still become auto groups ("Detected", one-click "Save as project").
+  `ProjectGroup` gains `stacks: StackSummary[]` and `slug`.
+
+### Tables (in addition to v1)
+- `deployments(id, stack_id fk cascade, status queued|running|success|failed|cancelled, trigger manual|create|template|
+  git_push|git_poll|schedule|rollback, commit_sha, commit_message, summary, started_at, finished_at, error, log_path)`
+- `integrations(id, kind github|gitea|gitlab|gitbucket|cloudflare|tailscale, name, base_url, secret_enc, account json
+  (login/email/account id/tailnet), scopes json, status ok|error, last_checked_at, last_error, created_at, updated_at)`
+- `domains(id, stack_id fk cascade, service, container_port, hostname, provider cloudflare|tailscale|port,
+  host_port, path, integration_id, status pending|active|error, last_error, created_at, updated_at)`
+- `schedules(id, project_id fk cascade null, stack_id null, kind backup|restart|redeploy|pull|command|cleanup, name,
+  cron, timezone, enabled, config json, next_run_at, last_run_at, last_status, created_at)` + `schedule_runs(id,
+  schedule_id, status, started_at, finished_at, output, error)`
+- `backups(id, stack_id fk cascade, volumes json, status, bytes, path, started_at, finished_at, error, trigger
+  manual|schedule)` (local target `HOME_DATA_DIR/backups/<project>/<stack>/<ts>.tar.gz`; remote targets later)
+
+### Engines (server, `src/lib/…`)
+- `secrets.ts`: AES-256-GCM, key from `HOME_SECRET_KEY` (base64 32B) or generated `HOME_DATA_DIR/secret.key` (0600).
+  Secrets never leave the server (APIs return `hint: "…abcd"`), never logged or audited.
+- `compose/runner.ts`: `ComposeRunner { config, up, down, pull, restart }` streaming log lines; `CliComposeRunner`
+  spawns `docker compose -p <compose_project> -f <file> …` (args array, no shell, timeout, AbortSignal);
+  `MockComposeRunner` (demo) parses the compose file with `yaml` and creates/updates/removes containers in the mock
+  Docker client with correct labels, emitting realistic pull/create/start log lines.
+- `deploy/engine.ts`: globalThis queue; one job per stack, max 2 concurrent; steps logged with timestamps to
+  `HOME_DATA_DIR/deployments/<id>.log`; on boot, leftover queued/running → failed ("Home restarted during this
+  deployment"). Used by create-stack, templates, git, schedules, rollback.
+- `scheduler.ts`: croner-based tick in-process (started from instrumentation.ts), persists next_run_at.
+- `templates/catalog.ts`: catalog = Dokploy templates index (`https://templates.dokploy.com/meta.json`, MIT; blueprint
+  files from `https://raw.githubusercontent.com/Dokploy/templates/main/blueprints/<id>/{docker-compose.yml,
+  template.toml}`) enriched with selfh.st directory data (`https://cdn.jsdelivr.net/gh/selfhst/cdn@main/directory/
+  software.json` — positional arrays: [0]=id, [1]=name, [2]=slug, [3]=website, [4]=repo, [5]=description,
+  [13]=stars, [15]=last activity, [17]=tag ids; tags from `tags.json`) for descriptions, stars, tags and icons
+  (`https://cdn.jsdelivr.net/gh/selfhst/icons/svg/<slug>.svg`). Cached in `HOME_DATA_DIR/cache/` for 24h; a small
+  bundled snapshot (`src/lib/templates/snapshot/`) is used offline and in demo/tests. Template variables per Dokploy
+  `template.toml`: `${domain}`, `${password[:n]}`, `${base64[:n]}`, `${hash[:n]}`, `${uuid}`, `${randomPort}`,
+  `${email}`, `${username}`, `${timestamp}`, `${jwt:…}`; parsed with smol-toml.
+- Integrations: verification calls per provider (GitHub `GET /user`, Gitea `GET /api/v1/user`, GitLab `GET /api/v4/user`,
+  Cloudflare `GET /client/v4/user/tokens/verify` + accounts, Tailscale local API via `/var/run/tailscale/tailscaled.sock`
+  `GET /localapi/v0/status` or API key `GET /api/v2/tailnet/-/devices`). "Connect" opens the provider's token page
+  pre-filled with the exact scopes (GitHub `https://github.com/settings/tokens/new?scopes=repo,admin:repo_hook,read:user&description=Home`,
+  GitLab `<base>/-/user_settings/personal_access_tokens?name=Home&scopes=api,read_user`, Gitea `<base>/user/settings/applications`,
+  Cloudflare `https://dash.cloudflare.com/profile/api-tokens` with the required permission list shown,
+  Tailscale `https://login.tailscale.com/admin/settings/keys`), then a paste field that verifies live and shows the account.
+  Tailscale local socket is auto-detected (zero input).
+
+### Project page v3 (`/projects/[slug]`, full page — the sheet is retired; `?open=` redirects here)
+Header: icon, name, status, stack count, actions (Start/Stop/Restart/Redeploy, More). Tabs (each a sub-route
+`/projects/[slug]/<tab>` so URLs deep-link): **Overview**, **Containers** (stacks + containers; add stack: from template /
+compose editor / Git / existing file), **Domains**, **Environment**, **Storage** (volumes + bind mounts, sizes, browse
+later), **Deployments**, **Backups**, **Schedules**, **Logs**, **Advanced** (compose editor with validation, restart
+policy, resource limits, labels, networks; danger zone). "New project" flow: name/icon → first stack (template, compose
+editor, Git, existing file) → deploy with live log.
+
+### UX primitives
+- Native context menu never shows inside the app: a global `ContextMenuProvider` intercepts `contextmenu`, shows a
+  shadcn-styled menu with contextual items registered by the element under the pointer (`data-context` + registry), text
+  fields get Cut/Copy/Paste/Select all, everything else gets Back/Forward/Reload/Copy link/Search ⌘K. Shift+right-click
+  falls through to the native menu (escape hatch for power users/devtools).
+- No native `<select>`, date or time inputs: shadcn Select/Combobox, `Calendar` (react-day-picker), `DatePicker`,
+  `TimePicker`, `CronInput` (presets + human-readable preview via croner next runs).
+- Errors: every failure says what happened, why (when known), and the next step; server errors carry `code` + `hint`
+  where possible (`{ error, code, hint, field? }`), and the UI shows hint text below the message.
+
+### Git deploys (on top of stacks with `source = 'git'`)
+- Providers in `src/lib/git/providers/*` implement `GitProviderAdapter` (`src/lib/adapters/git.ts`) with plain `fetch`:
+  GitHub (+GHES base URL), Gitea/Forgejo, GitLab, GitBucket (`<base>/api/v3`). Credentials come from `integrations`.
+  Demo mode: `DemoGitProvider` with fixture repos.
+- Checkout with isomorphic-git (shallow, branch only, token via onAuth) into the stack's `src/`; `.env` is untracked and kept.
+- Webhook `POST /api/webhooks/git/<stackId>` (no session): GitHub `X-Hub-Signature-256`, Gitea/Forgejo
+  `X-Gitea-Signature`/`X-Forgejo-Signature` (HMAC-SHA256), GitLab `X-Gitlab-Token` (constant-time); other branches/events → 202
+  ignored; rate-limited. Optional poller (`poll_interval_min`) for homelabs without a public URL. Auto-create webhook via
+  provider API when the instance `public_url` setting is set; otherwise show URL + secret to copy.
+
+### Shipping Home itself
+`Dockerfile` (node:22-bookworm-slim + docker CLI + compose plugin, standalone output, `HOME_DATA_DIR=/data`, healthcheck)
+and an example `compose.yaml` mounting `/var/run/docker.sock` and `./data:/data`.
