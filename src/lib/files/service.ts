@@ -4,6 +4,7 @@ import path from "node:path";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { backupConfig, DEFAULT_HELPER_IMAGE, STAGING_DIR } from "@/lib/backups/config";
+import { parseCompose } from "@/lib/compose/parse";
 import { dataDir, getDb, type Db } from "@/lib/db/client";
 import { projects, stacks, type Project, type Stack } from "@/lib/db/schema";
 import { getDocker, type DockerClient } from "@/lib/docker";
@@ -167,6 +168,48 @@ export interface ResolvedFileTarget {
   volume?: string;
   /** fs root (managed) or host folder (local bind source). */
   root?: string;
+  /**
+   * Extra helper mounts for `local` stacks: every volume the compose file
+   * declares shows up under `volumes/<basename-of-target>` next to the compose
+   * folder itself, so `data/world` etc. reach into e.g. a Pterodactyl-style
+   * `/home/container` bind instead of the compose directory.
+   */
+  mounts?: EphemeralMount[];
+}
+
+const VOLUMES_SEG = "volumes";
+
+/**
+ * Mounts for a local stack's declared volumes, one per (service, volume):
+ * `{root}/volumes/<basename-of-target>` inside the helper. Named volumes get
+ * the compose-project prefix Docker gives them; relative binds resolve
+ * against the compose file's folder.
+ */
+function composeVolumeMounts(text: string, composeDir: string, composeProject: string | null): EphemeralMount[] {
+  const parsed = parseCompose(text);
+  if (!parsed.ok) return [];
+  const used = new Set<string>();
+  const mounts: EphemeralMount[] = [];
+  for (const svc of parsed.model.services) {
+    for (const v of svc.volumes) {
+      if (v.type === "tmpfs" || !v.source) continue;
+      let source = v.source;
+      if (v.type === "bind") {
+        if (source.startsWith(".")) source = path.resolve(composeDir, source);
+        else if (!path.posix.isAbsolute(source) && !path.win32.isAbsolute(source)) continue;
+      } else {
+        source = composeProject ? `${composeProject}_${source}` : source;
+      }
+      const base = v.target.split("/").filter(Boolean).pop() ?? "volume";
+      let seg = base;
+      for (let i = 2; used.has(seg); i++) seg = `${base}-${i}`;
+      used.add(seg);
+      const target = `${HELPER_MOUNT}/${VOLUMES_SEG}/${seg}`;
+      if (mounts.some((m) => m.source === source && m.target === target)) continue;
+      mounts.push({ source, target, type: v.type === "bind" ? "bind" : "volume" });
+    }
+  }
+  return mounts;
 }
 
 async function resolveTarget(sel: FileTargetSelector, deps: FilesDeps): Promise<ResolvedFileTarget> {
@@ -190,7 +233,10 @@ async function resolveTarget(sel: FileTargetSelector, deps: FilesDeps): Promise<
       hint: "Only stacks backed by a compose file or managed by Home have browsable files.",
     });
   }
-  return { selector: "stack", kind: "local", label: stack.name, stack, project, root: path.dirname(stack.composePath) };
+  const root = path.dirname(stack.composePath);
+  const text = await fs.readFile(stack.composePath, "utf8").catch(() => null);
+  const mounts = text !== null ? composeVolumeMounts(text, root, stack.composeProject) : [];
+  return { selector: "stack", kind: "local", label: stack.name, stack, project, root, mounts };
 }
 
 // ---------------------------------------------------------------------------
@@ -435,8 +481,18 @@ function helperFail(output: string, exitCode: number): ServiceError {
   }
 }
 
-/** Ephemeral alpine helper bound to a single mount at /mnt. */
-function helperBackend(docker: DockerClient, mount: EphemeralMount, deps: FilesDeps): FileBackend {
+/**
+ * Ephemeral alpine helper bound to the target root at /mnt, plus any extra
+ * mounts the target carries (a local stack's declared volumes under
+ * /mnt/volumes/<seg>). Extra mounts follow the op's readOnly flag, so reads
+ * never touch the disk and writes reach into mounted volumes.
+ */
+function helperBackend(
+  docker: DockerClient,
+  mount: EphemeralMount,
+  deps: FilesDeps,
+  extraMounts: EphemeralMount[] = [],
+): FileBackend {
   const image = (deps.helperImage ?? process.env.HOME_FILES_IMAGE ?? "").trim() || DEFAULT_HELPER_IMAGE;
   const staging = backupConfig({ dataDir: deps.dataDir, backupDir: deps.backupDir });
   const target = (rel: string) => `${HELPER_MOUNT}${rel ? `/${rel}` : ""}`;
@@ -446,7 +502,11 @@ function helperBackend(docker: DockerClient, mount: EphemeralMount, deps: FilesD
     env: Record<string, string>,
     opts: { readOnly?: boolean; extraMounts?: EphemeralMount[]; timeoutMs?: number } = {},
   ) {
-    const mounts: EphemeralMount[] = [{ ...mount, readOnly: opts.readOnly === true }, ...(opts.extraMounts ?? [])];
+    const mounts: EphemeralMount[] = [
+      { ...mount, readOnly: opts.readOnly === true },
+      ...extraMounts.map((m) => ({ ...m, readOnly: opts.readOnly === true ? true : m.readOnly })),
+      ...(opts.extraMounts ?? []),
+    ];
     const spec: EphemeralRunSpec = {
       image,
       cmd: ["sh", "-c", script],
@@ -678,7 +738,7 @@ function backendFor(t: ResolvedFileTarget, deps: FilesDeps): FileBackend {
     t.kind === "volume"
       ? { source: t.volume!, target: HELPER_MOUNT, type: "volume" }
       : { source: t.root!, target: HELPER_MOUNT, type: "bind" };
-  return helperBackend(docker, mount, deps);
+  return helperBackend(docker, mount, deps, t.mounts);
 }
 
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });

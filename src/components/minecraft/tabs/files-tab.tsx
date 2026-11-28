@@ -39,10 +39,11 @@ import { useMinecraftServer } from "../server-context";
 /**
  * Files tab: a small file manager over the Files API contract
  * (`GET /api/files/list|read`, `PUT /api/files/write`, `POST mkdir`,
- * `DELETE`, `POST upload`). The browser root is the server's `data/` dir —
- * the world, config, mods and plugins; compose.yaml and .env stay out of
- * reach. When the API isn't in this build (404), a helpful empty state is
- * shown instead.
+ * `DELETE`, `POST upload`). The browser root is the server's data dir —
+ * `data/` on managed stacks, the compose volume (mounted at `volumes/<seg>`)
+ * on adopted ones — so the world, config, mods and plugins are reachable;
+ * compose.yaml and .env stay out of reach. When the API can't resolve the
+ * server dir, a helpful empty state is shown instead.
  */
 
 interface FileEntry {
@@ -55,13 +56,18 @@ interface FileEntry {
 const MAX_EDIT_BYTES = 256 * 1024;
 const CONTROL = "h-8 gap-1.5 max-md:h-11";
 
-/** stack-relative API path for a data-relative path ("" → "data"). */
-function apiPathOf(rel: string): string {
-  return rel ? `data/${rel}` : "data";
+/**
+ * stack-relative API path for a server-dir-relative path — "data" on managed
+ * stacks, "volumes/<seg>" on adopted ones (server.filesRoot comes from the
+ * server's compose volume mounts).
+ */
+function apiPathOf(rel: string, root: string): string {
+  return rel ? `${root}/${rel}` : root;
 }
 
 export function MinecraftFilesTab() {
   const { server } = useMinecraftServer();
+  const root = server.filesRoot ?? "data";
   const [path, setPath] = useState(""); // relative inside data/
   const [entries, setEntries] = useState<FileEntry[] | null>(null);
   const [error, setError] = useState<{ message: string; hint?: string; status: number } | null>(null);
@@ -90,7 +96,7 @@ export function MinecraftFilesTab() {
       const seq = ++seqRef.current;
       setLoading(true);
       const out = await apiFetch<{ entries: FileEntry[] }>(
-        `/api/files/list?stack=${encodeURIComponent(server.id)}&path=${encodeURIComponent(apiPathOf(rel))}`,
+        `/api/files/list?stack=${encodeURIComponent(server.id)}&path=${encodeURIComponent(apiPathOf(rel, root))}`,
       );
       if (seq !== seqRef.current) return;
       setLoading(false);
@@ -119,7 +125,7 @@ export function MinecraftFilesTab() {
       if (out.status === 401) return;
       setError({ message: out.error, hint: out.hint, status: out.status });
     },
-    [server.id],
+    [server.id, root],
   );
 
   useEffect(() => {
@@ -146,7 +152,7 @@ export function MinecraftFilesTab() {
     }
     setOpening(entry.name);
     const out = await apiFetch<{ content: string; truncated?: boolean }>(
-      `/api/files/read?stack=${encodeURIComponent(server.id)}&path=${encodeURIComponent(apiPathOf(rel))}`,
+      `/api/files/read?stack=${encodeURIComponent(server.id)}&path=${encodeURIComponent(apiPathOf(rel, root))}`,
     );
     setOpening(null);
     if (!out.ok) {
@@ -165,7 +171,7 @@ export function MinecraftFilesTab() {
     setEditError(null);
     const out = await apiFetch(`/api/files/write`, {
       method: "PUT",
-      json: { stack: server.id, path: apiPathOf(openFile.rel), content: openFile.content },
+      json: { stack: server.id, path: apiPathOf(openFile.rel, root), content: openFile.content },
     });
     setSaving(false);
     if (!out.ok) {
@@ -184,7 +190,7 @@ export function MinecraftFilesTab() {
     setMkdirBusy(true);
     setMkdirError(null);
     const out = await apiFetch(`/api/files/mkdir`, {
-      json: { stack: server.id, path: apiPathOf(path), name },
+      json: { stack: server.id, path: apiPathOf(path, root), name },
     });
     setMkdirBusy(false);
     if (!out.ok) {
@@ -201,7 +207,7 @@ export function MinecraftFilesTab() {
     const form = new FormData();
     form.set("file", file);
     const out = await apiFetch(
-      `/api/files/upload?stack=${encodeURIComponent(server.id)}&dir=${encodeURIComponent(apiPathOf(path))}`,
+      `/api/files/upload?stack=${encodeURIComponent(server.id)}&dir=${encodeURIComponent(apiPathOf(path, root))}`,
       { method: "POST", body: form },
     );
     if (!out.ok) {
@@ -218,7 +224,7 @@ export function MinecraftFilesTab() {
     const rel = path ? `${path}/${deleteTarget.name}` : deleteTarget.name;
     const out = await apiFetch(`/api/files`, {
       method: "DELETE",
-      json: { stack: server.id, path: apiPathOf(rel), recursive: deleteTarget.type === "dir" },
+      json: { stack: server.id, path: apiPathOf(rel, root), recursive: deleteTarget.type === "dir" },
     });
     setDeleting(false);
     if (!out.ok) {

@@ -232,6 +232,38 @@ describe("files service (local stack + volume via injectable docker helper)", ()
     await expect(deleteEntry({ stack: localStack.id }, "missing.txt", {}, deps)).rejects.toMatchObject({ status: 404 });
   });
 
+  it("mounts declared compose volumes under /mnt/volumes/<basename> for adopted stacks", async () => {
+    const srvCompose = [
+      "services:",
+      "  server:",
+      "    image: eclipse-temurin:21-jre",
+      "    volumes:",
+      "      - /srv/mc:/home/container",
+      "      - mcdata:/data",
+      "      - ./relcfg:/cfg",
+      "volumes:",
+      "  mcdata:",
+    ].join("\n");
+    writeFileSync(path.join(extDir, "compose.yaml"), srvCompose);
+    await listFiles({ stack: localStack.id }, "", deps);
+    const mounts = calls[0].mounts ?? [];
+    expect(mounts[0]).toMatchObject({ source: extDir, target: "/mnt", readOnly: true });
+    expect(mounts).toContainEqual(
+      expect.objectContaining({ source: "/srv/mc", target: "/mnt/volumes/container", type: "bind", readOnly: true }),
+    );
+    expect(mounts).toContainEqual(
+      expect.objectContaining({
+        source: `${localStack.composeProject}_mcdata`,
+        target: "/mnt/volumes/data",
+        type: "volume",
+      }),
+    );
+    // Relative binds resolve against the compose file's folder.
+    expect(mounts).toContainEqual(
+      expect.objectContaining({ source: path.join(extDir, "relcfg"), target: "/mnt/volumes/cfg", type: "bind" }),
+    );
+  });
+
   it("mounts a named volume at /mnt for volume=<name>", async () => {
     const res = await listFiles({ volume: "appdata" }, "", deps);
     expect(res.target).toMatchObject({ kind: "volume", name: "appdata" });
