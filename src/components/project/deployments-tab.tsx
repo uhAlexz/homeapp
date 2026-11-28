@@ -150,8 +150,16 @@ export function DeploymentsTab() {
     );
   }
 
+  // The log column only renders when it has content — with an empty history (or a filter
+  // that matched nothing) a dashed "Pick a deployment" box would be a dead area.
+  const showLogColumn =
+    selected !== null || extraError !== null || deployments === null || (!!selectedParam && !extra) || visible.length > 0;
+
   return (
-    <div className="grid min-w-0 gap-5 lg:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]" data-testid="project-deployments">
+    <div
+      className={cn("grid min-w-0 gap-5", showLogColumn && "lg:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]")}
+      data-testid="project-deployments"
+    >
       <section aria-labelledby="deployments-title" className="min-w-0 space-y-3">
         <div className="flex items-center justify-between gap-3">
           <h2 id="deployments-title" className="text-base font-medium">
@@ -217,29 +225,31 @@ export function DeploymentsTab() {
         )}
       </section>
 
-      <div ref={logRef} className="min-w-0 scroll-mt-4">
-        {selected ? (
-          <DeploymentLog
-            key={selected.id}
-            deployment={{ ...selected, stackName: selected.stackName ?? selectedStack?.name }}
-            canRedeploy={!!selectedStack && hasComposeFile(selectedStack)}
-            redeployReason={
-              !selectedStack ? "This stack no longer exists" : !hasComposeFile(selectedStack) ? "This stack has no compose file" : null
-            }
-            onCancel={() => cancel(selected)}
-            onRedeploy={() => redeploy(selected)}
-            onFinished={() => void Promise.all([reload(), refresh()])}
-          />
-        ) : extraError ? (
-          <ErrorCallout title="Couldn't open that deployment" message={extraError.message} hint={extraError.hint} />
-        ) : deployments === null || (selectedParam && !extra) ? (
-          <Skeleton className="h-96 w-full rounded-lg" />
-        ) : (
-          <div className="flex min-h-60 items-center justify-center rounded-xl border border-dashed border-border p-6 text-sm text-muted-foreground">
-            Pick a deployment to see its log.
-          </div>
-        )}
-      </div>
+      {showLogColumn ? (
+        <div ref={logRef} className="min-w-0 scroll-mt-4">
+          {selected ? (
+            <DeploymentLog
+              key={selected.id}
+              deployment={{ ...selected, stackName: selected.stackName ?? selectedStack?.name }}
+              canRedeploy={!!selectedStack && hasComposeFile(selectedStack)}
+              redeployReason={
+                !selectedStack ? "This stack no longer exists" : !hasComposeFile(selectedStack) ? "This stack has no compose file" : null
+              }
+              onCancel={() => cancel(selected)}
+              onRedeploy={() => redeploy(selected)}
+              onFinished={() => void Promise.all([reload(), refresh()])}
+            />
+          ) : extraError ? (
+            <ErrorCallout title="Couldn't open that deployment" message={extraError.message} hint={extraError.hint} />
+          ) : deployments === null || (selectedParam && !extra) ? (
+            <Skeleton className="h-96 w-full rounded-lg" />
+          ) : (
+            <div className="flex min-h-60 items-center justify-center rounded-xl border border-dashed border-border p-6 text-sm text-muted-foreground">
+              Pick a deployment to see its log.
+            </div>
+          )}
+        </div>
+      ) : null}
     </div>
   );
 }

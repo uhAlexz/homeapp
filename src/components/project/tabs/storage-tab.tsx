@@ -229,9 +229,9 @@ function StackMountsCard({ group, slug }: { group: StorageStackGroup; slug: stri
                 <TableRow>
                   <TableHead>Container</TableHead>
                   <TableHead>Type</TableHead>
-                  <TableHead>Source</TableHead>
+                  <TableHead className="hidden md:table-cell">Source</TableHead>
                   <TableHead>Mounted at</TableHead>
-                  <TableHead className="text-right">Mode</TableHead>
+                  <TableHead className="hidden text-right sm:table-cell">Mode</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -269,7 +269,7 @@ function StackMountsCard({ group, slug }: { group: StorageStackGroup; slug: stri
                             {TYPE_LABEL[m.type]}
                           </Badge>
                         </TableCell>
-                        <TableCell className="max-w-[16rem]">
+                        <TableCell className="hidden max-w-[16rem] md:table-cell">
                           <MountSource m={m} />
                         </TableCell>
                         <TableCell className="max-w-[14rem]">
@@ -277,7 +277,7 @@ function StackMountsCard({ group, slug }: { group: StorageStackGroup; slug: stri
                             {m.destination}
                           </span>
                         </TableCell>
-                        <TableCell className="text-right">
+                        <TableCell className="hidden text-right sm:table-cell">
                           <span className={m.mode === "ro" ? "text-muted-foreground" : ""}>{m.mode === "ro" ? "Read-only" : "Read-write"}</span>
                         </TableCell>
                       </TableRow>

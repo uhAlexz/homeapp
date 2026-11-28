@@ -417,7 +417,7 @@ function CronInput({
               key={d}
               value={String(d)}
               aria-label={weekdayName(d, fmtLocale, "long")}
-              className="min-w-11 pointer-coarse:h-11 aria-pressed:bg-primary aria-pressed:text-primary-foreground aria-pressed:hover:bg-primary/90 data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
+              className="min-w-11 pointer-coarse:h-11 aria-pressed:bg-primary aria-pressed:text-primary-foreground aria-pressed:hover:bg-primary/90 data-[state=on]:bg-primary data-[state=on]:text-primary-foreground data-[state=on]:hover:bg-primary/90"
             >
               {weekdayName(d, fmtLocale, "short")}
             </ToggleGroupItem>

@@ -646,7 +646,7 @@ export function ProjectsView() {
                 onPressedChange={() => setKind(value)}
                 className={cn(
                   "flex-1 border border-transparent px-3 text-[13px] text-muted-foreground hover:bg-transparent hover:text-foreground @lg:flex-none max-md:h-10",
-                  "aria-pressed:border-input aria-pressed:bg-input/30 aria-pressed:text-foreground aria-pressed:hover:bg-input/30 data-[state=on]:bg-input/30",
+                  "aria-pressed:border-input aria-pressed:bg-input/30 aria-pressed:text-foreground aria-pressed:hover:bg-input/30 data-[state=on]:border-input data-[state=on]:bg-input/30 data-[state=on]:text-foreground data-[state=on]:hover:bg-input/30",
                 )}
               >
                 {label}

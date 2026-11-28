@@ -1,0 +1,15 @@
+import { chromium } from "@playwright/test";
+const browser = await chromium.launch();
+const ctx = await browser.newContext({ serviceWorkers: "block" });
+const page = await ctx.newPage();
+page.on("console", (m) => console.log(`[${m.type()}]`, m.text().slice(0, 300)));
+page.on("pageerror", (e) => console.log("[pageerror]", e.message.slice(0, 300)));
+page.on("request", (r) => console.log("[req]", r.url()));
+await page.goto("http://localhost:3100/onboarding", { waitUntil: "domcontentloaded" });
+await page.waitForTimeout(8000);
+const url = page.url();
+const title = await page.title();
+const btn = await page.getByRole("button", { name: "Get started" }).isEnabled().catch(() => "n/a");
+console.log("URL:", url, "| title:", title, "| btn enabled:", btn);
+await page.screenshot({ path: "artifacts/audit/probe.png" });
+await browser.close();

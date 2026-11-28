@@ -468,7 +468,7 @@ function DomainForm({
       {!editing ? (
         <div className="grid gap-1.5">
           <Label>How to reach it</Label>
-          <div role="radiogroup" onKeyDown={radioGroupKeyDown} className="grid gap-2 sm:grid-cols-3" data-testid="domain-provider-group">
+          <div role="radiogroup" onKeyDown={radioGroupKeyDown} className="grid gap-2" data-testid="domain-provider-group">
             {(Object.keys(PROVIDER_META) as DomainProvider[]).map((p) => (
               <ProviderChoice
                 key={p}
