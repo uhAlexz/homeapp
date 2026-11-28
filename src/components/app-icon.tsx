@@ -32,6 +32,8 @@ export type AppIconProps = AppIconSource & {
   dimmed?: boolean;
   /** Degraded/partial app: small warning badge in the corner. */
   warning?: boolean;
+  /** Monochrome artwork (the dimmed pause glyph and warning badge keep their colour). */
+  mono?: boolean;
   className?: string;
 };
 
@@ -47,7 +49,7 @@ function resolve(props: AppIconSource): ResolvedGroupIcon {
  * Umbrel-style app squircle. Decorative (aria-hidden): the parent provides the accessible label.
  * Server-safe (no hooks).
  */
-export function AppIcon({ size = "md", dimmed, warning, className, ...source }: AppIconProps) {
+export function AppIcon({ size = "md", dimmed, warning, mono, className, ...source }: AppIconProps) {
   const s = SIZES[size];
   const icon = resolve(source as AppIconSource);
 
@@ -67,6 +69,7 @@ export function AppIcon({ size = "md", dimmed, warning, className, ...source }: 
             ? "bg-linear-to-b from-neutral-800 to-neutral-900"
             : "bg-neutral-900",
           dimmed && "opacity-45 grayscale",
+          mono && "grayscale",
         )}
         style={icon.kind === "image" ? { padding: "18%" } : undefined}
       >

@@ -56,7 +56,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Missing file" }, { status: 400 });
   }
   if (file.size > MAX_UPLOAD_BYTES) {
-    return NextResponse.json({ error: "File is larger than 1 MB" }, { status: 413 });
+    return NextResponse.json({ error: "File is larger than 8 MB" }, { status: 413 });
   }
   const data = Buffer.from(await file.arrayBuffer());
 

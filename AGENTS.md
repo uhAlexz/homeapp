@@ -107,7 +107,7 @@ Vercel/Dokploy neutral oklch scale, no hue anywhere in chrome:
 
 ### Wallpapers
 Generated, no image assets: presets in `src/lib/wallpapers.ts` (CSS gradients + inline SVG feTurbulence grain), rendered by
-`<Wallpaper>`. Same wallpaper on Home and login. Uploads (png/jpeg/webp ≤1 MB) still allowed. Stored in `login_background`.
+`<Wallpaper>`. Same wallpaper on Home and login. Uploads (png/jpeg/webp ≤8 MB) still allowed. Stored in `login_background`.
 
 ### Copy
 Sentence case, plain verbs ("Start", "Clean up 1.2 GB"), no ALL-CAPS eyebrows, no "→" in buttons, no middle-dot
@@ -225,7 +225,11 @@ editor, Git, existing file) → deploy with live log.
   `MockComposeRunner` (realistic pull/create/start lines, ~2s per deploy).
 - Test ids: kebab-case `<area>-<thing>[-<id>]`, e.g. `project-tab-<id>`, `project-env-row-<KEY>`, `stack-card-<slug>`,
   `schedule-row-<id>`, `template-card-<id>`, `wizard-step-<n>`, `wizard-port-<service>-<port>`, `integration-connect-<kind>`,
-  `onboarding-step-<n>` (1-based), `tour-spotlight`/`tour-next`. E2E screenshots go to `artifacts/screenshots/v3/`.
+  `onboarding-step-<n>` (1-based), `tour-spotlight`/`tour-next`. Minecraft module: `mc-card-<name>`,
+  `mc-action-<start|stop|restart>-<name>`, `mc-tab-<console|files|mods|backups|settings>`, `mc-console{,-log,-input,-send}`,
+  `mc-file-<name>` (+ `mc-file-mkdir/-upload/-save/-delete-confirm/-editor/-content`), `mc-mod-search`,
+  `mc-mod-<slug>`/`mc-mod-install-<slug>`/`mc-mod-file-<name>`, `mc-import-pack` (+ `mc-pack-dialog/-pick/-import`),
+  `mc-backup-now`, `mc-rename(-save)`, `mc-delete-server/-dialog/-confirm(-input)`. E2E screenshots go to `artifacts/screenshots/v3/`.
 
 ### UX primitives
 - Native context menu never shows inside the app: a global `ContextMenuProvider` intercepts `contextmenu`, shows a
@@ -310,9 +314,16 @@ cancel_deployment, debloat_scan, debloat_cleanup, list_backups, create_backup, l
 
 **Minecraft** (`src/lib/minecraft/`): a server = an inline stack in the auto-created "Minecraft" project using
 `itzg/minecraft-server` (env: EULA=TRUE, TYPE, VERSION, MEMORY, ENABLE_RCON). `execInContainer` runs `rcon-cli`
-for console + `list` for players. Module page `/modules/minecraft`: server cards (status, players, version, port),
-create dialog (name/edition/type/version/memory), start/stop/restart via stack actions, console box, backup button
-(reuses backups engine on the stack's volumes). Demo mode: fixture servers + mock rcon output.
+for console + `list` for players. The compose bind-mounts `./data:/data` so server files live in the managed stack
+dir (`managedStackDir(project,stack)/data`) — mods, pack imports and the Files tab all write there.
+Module page `/modules/minecraft`: server cards (status, players, version, port), create dialog
+(name/edition/type/version/memory); each card links to `/modules/minecraft/<id>` — a per-server page with
+Console (rcon + ↑/↓ history in sessionStorage), Files (browser + ≤256 KB editor over the shared Files API,
+feature-detected empty state when the API isn't in the build), Mods (Modrinth search scoped to plugins for
+Paper/Purpur, mods for Fabric/Forge; one-click install of the newest compatible version; `.mrpack`/Prism pack
+import via `src/lib/minecraft/{modrinth,mrpack}.ts` — client-only files skip per `env` markers), Backups
+(shared engine on the managed dir) and Settings (rename, delete). Demo mode: fixture servers, mock rcon output,
+fixture Modrinth results (`modrinth` deps are injectable: `{ fetch, demo, timeoutMs }`).
 
 ### Phase 5 design (polish)
 

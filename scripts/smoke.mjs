@@ -253,7 +253,7 @@ async function desktop(browser) {
   await page.goto(`${BASE}/settings`, { waitUntil: "domcontentloaded" });
   await waitForHydration(page.locator("#set-title"));
   await page.fill("#set-title", "Smoke Manor");
-  await page.getByRole("button", { name: "Save branding" }).click();
+  await page.getByRole("button", { name: "Save identity" }).click();
   await page.getByText("Settings saved").waitFor({ timeout: 10000 });
   await page.reload({ waitUntil: "domcontentloaded" });
   const titleVal = await page.inputValue("#set-title");

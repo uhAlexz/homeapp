@@ -61,6 +61,11 @@ interface PendingNav {
 }
 
 const HIGHLIGHT_MS = 2_500;
+/** Mirrors MAX_COMPOSE_BYTES in stacks/service.ts — kept local to avoid bundling server code. */
+const MAX_COMPOSE_FILE_BYTES = 1_000_000;
+const COMPOSE_FILE_RE = /\.ya?ml$/i;
+/** sessionStorage handoff to the new-project wizard (see COMPOSE_DROP_KEY there). */
+const COMPOSE_DROP_KEY = "home.composeDrop";
 
 type KindFilter = "all" | "compose" | "folders" | "unsorted";
 type SortKey = "name" | "status" | "cpu" | "memory";
@@ -187,6 +192,8 @@ export function ProjectsView() {
   const [dirty, setDirty] = useState<DirtySource | null>(null);
   const [navPrompt, setNavPrompt] = useState<PendingNav | null>(null);
   const [navPromptOpen, setNavPromptOpen] = useState(false);
+  /** A file is being dragged over the page — show the compose dropzone overlay. */
+  const [dragActive, setDragActive] = useState(false);
   /** True when this page pushed the `?open=` history entry (so closing can go back). */
   const pushedRef = useRef(false);
   /** Request ordering: a slow, older poll must not overwrite a newer result. */
@@ -239,6 +246,76 @@ export function ProjectsView() {
   useEffect(() => {
     if (!openKey) pushedRef.current = false;
   }, [openKey]);
+
+  /** Read a dropped compose file and hand it to /projects/new via sessionStorage. */
+  async function importDroppedCompose(files: FileList | null | undefined) {
+    const file = [...(files ?? [])].find((f) => COMPOSE_FILE_RE.test(f.name));
+    if (!file) {
+      toast.error("That doesn't look like a compose file. Drop a .yml or .yaml file.");
+      return;
+    }
+    if (file.size > MAX_COMPOSE_FILE_BYTES) {
+      toast.error("That compose file is larger than 1 MB. Import it from a path instead.");
+      return;
+    }
+    let text: string;
+    try {
+      text = await file.text();
+    } catch {
+      toast.error("Couldn't read that file. Try again.");
+      return;
+    }
+    if (!text.trim()) {
+      toast.error("That compose file is empty.");
+      return;
+    }
+    try {
+      window.sessionStorage.setItem(COMPOSE_DROP_KEY, text);
+    } catch {
+      toast.error("Couldn't pass the file to the wizard. Use Import compose file instead.");
+      return;
+    }
+    router.push("/projects/new");
+  }
+
+  // Full-page compose dropzone: dragging any file over the page shows the overlay;
+  // dropping a .yml/.yaml stores it for the wizard and opens /projects/new.
+  useEffect(() => {
+    let depth = 0;
+    const isFileDrag = (e: DragEvent) => e.dataTransfer?.types?.includes("Files") ?? false;
+    const onEnter = (e: DragEvent) => {
+      if (!isFileDrag(e)) return;
+      e.preventDefault();
+      depth += 1;
+      setDragActive(true);
+    };
+    const onOver = (e: DragEvent) => {
+      if (isFileDrag(e)) e.preventDefault(); // required so drop fires
+    };
+    const onLeave = (e: DragEvent) => {
+      if (!isFileDrag(e)) return;
+      depth = Math.max(0, depth - 1);
+      if (depth === 0) setDragActive(false);
+    };
+    const onDrop = (e: DragEvent) => {
+      depth = 0;
+      setDragActive(false);
+      if (!isFileDrag(e)) return;
+      e.preventDefault();
+      void importDroppedCompose(e.dataTransfer?.files);
+    };
+    window.addEventListener("dragenter", onEnter);
+    window.addEventListener("dragover", onOver);
+    window.addEventListener("dragleave", onLeave);
+    window.addEventListener("drop", onDrop);
+    return () => {
+      window.removeEventListener("dragenter", onEnter);
+      window.removeEventListener("dragover", onOver);
+      window.removeEventListener("dragleave", onLeave);
+      window.removeEventListener("drop", onDrop);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- importDroppedCompose uses stable refs/setters only.
+  }, []);
 
   // Old `?open=<projectId>` links (v2 sheet) → the project page. The page resolves ids and slugs.
   useEffect(() => {
@@ -733,6 +810,23 @@ export function ProjectsView() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      {/* Full-page compose-file dropzone (window-level listeners in the effect above). */}
+      {dragActive ? (
+        <div
+          aria-hidden="true"
+          data-testid="compose-dropzone"
+          className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-6"
+        >
+          <div className="flex h-full w-full items-center justify-center rounded-2xl border-2 border-dashed border-white/40">
+            <p className="flex flex-col items-center gap-2 text-center text-white">
+              <Upload size={28} aria-hidden />
+              <span className="text-base font-medium">Drop the compose file to import it</span>
+              <span className="text-sm text-white/60">.yml or .yaml, up to 1 MB</span>
+            </p>
+          </div>
+        </div>
+      ) : null}
     </>
   );
 }

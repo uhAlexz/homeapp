@@ -1,5 +1,6 @@
 import { requireUser } from "@/lib/auth/guards";
 import { getInstanceSettings } from "@/lib/db/settings";
+import { parseGridPrefs } from "@/lib/grid-prefs";
 import { Logo } from "@/components/logo";
 import { HomeDesktop } from "@/components/home/home-desktop";
 import { HomeGreeting } from "@/components/home/greeting";
@@ -55,7 +56,7 @@ export default async function HomePage() {
       {/* First-run checklist + spotlight tour; hidden once dismissed or everything is done. */}
       <GettingStarted status={gettingStarted} />
 
-      <HomeDesktop />
+      <HomeDesktop gridPrefs={parseGridPrefs(settings.gridPrefs)} />
     </main>
   );
 }

@@ -1,11 +1,20 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from "react";
 import Link from "next/link";
 import { toast } from "sonner";
 import type { DebloatPlan, ProjectGroup } from "@/lib/docker/types";
 import type { ContainerActionResult, ProjectsOverview } from "@/lib/projects/service";
 import { apiFetch } from "@/lib/api-client";
+import { applyGridOrder, moveKey, type GridPrefs } from "@/lib/grid-prefs";
 import { cn } from "@/lib/utils";
 import { AddProjectTile, AppTile, AppTileSkeleton } from "./app-tile";
 import {
@@ -51,8 +60,9 @@ const GLASS_PILL =
 /**
  * Client part of the Umbrel-style Home: widgets row, app grid and the search pill.
  * Polls /api/projects every 5s while the tab is visible; reclaimable space every minute.
+ * `gridPrefs` comes from instance settings (order, tint, icon size, open-app behaviour).
  */
-export function HomeDesktop() {
+export function HomeDesktop({ gridPrefs }: { gridPrefs: GridPrefs | null }) {
   const [overview, setOverview] = useState<ProjectsOverview | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   // Set when a poll fails after data was loaded: the grid keeps the last known state.
@@ -60,6 +70,24 @@ export function HomeDesktop() {
   const [retrying, setRetrying] = useState(false);
   const [plan, setPlan] = useState<PlanState>({ status: "loading" });
   const [pending, setPending] = useState<Record<string, GroupAction>>({});
+
+  // App grid prefs: saved tile order (state mirrors the prop so drags stay put until
+  // the PATCH lands), edit mode and the in-flight drag.
+  const [order, setOrder] = useState<string[]>(gridPrefs?.order ?? []);
+  const [editing, setEditing] = useState(false);
+  const [dragKey, setDragKey] = useState<string | null>(null);
+  const orderRef = useRef(order);
+  const dragRef = useRef<{ index: number } | null>(null);
+  const listRef = useRef<HTMLUListElement>(null);
+
+  useEffect(() => {
+    orderRef.current = gridPrefs?.order ?? [];
+    setOrder(orderRef.current);
+  }, [gridPrefs]);
+
+  const iconSize = gridPrefs?.iconSize ?? "md";
+  const mono = gridPrefs?.tint === "mono";
+  const openApp = gridPrefs?.openApp === true;
 
   // Optimistic updates: responses to requests that started before the latest action change
   // (or while one is in flight) are dropped so a stale poll can't undo the optimistic state.
@@ -193,6 +221,71 @@ export function HomeDesktop() {
   const loading = overview === null && loadError === null;
   const unreachable = overview !== null && !overview.docker.reachable;
 
+  /** Tiles in the user's saved order (unknown groups append at the end). */
+  const orderedGroups = useMemo(() => (groups ? applyGridOrder(groups, order) : null), [groups, order]);
+
+  /** Persist the visible order into instance_settings.grid_prefs.order. */
+  const persistOrder = useCallback(async (keys: string[], fallback: string[]) => {
+    // Nothing changed → nothing to save (leaving edit mode calls this unconditionally).
+    if (keys.length === fallback.length && keys.every((k, i) => k === fallback[i])) return;
+    const out = await apiFetch("/api/settings", {
+      method: "PATCH",
+      json: { gridPrefs: { order: keys } },
+    });
+    if (!out.ok) {
+      toast.error("Couldn't save the app order. Try again.");
+      orderRef.current = fallback;
+      setOrder(fallback);
+    }
+  }, []);
+
+  // -- Pointer-based drag reorder (edit mode) --------------------------------
+  // Hand-rolled: pointer capture on the <li>, hit-test siblings on move, persist on release.
+
+  const onTilePointerDown = useCallback(
+    (e: ReactPointerEvent<HTMLLIElement>, index: number) => {
+      if (!editing || e.button !== 0) return;
+      e.preventDefault(); // no link navigation, no text selection, no scroll start
+      e.currentTarget.setPointerCapture(e.pointerId);
+      dragRef.current = { index };
+      setDragKey(orderedGroups?.[index]?.key ?? null);
+    },
+    [editing, orderedGroups],
+  );
+
+  const onTilePointerMove = useCallback((e: ReactPointerEvent<HTMLLIElement>) => {
+    const drag = dragRef.current;
+    const list = listRef.current;
+    if (!drag || !list) return;
+    const items = [...list.querySelectorAll<HTMLElement>("[data-grid-key]")];
+    const over = items.findIndex((el) => {
+      const r = el.getBoundingClientRect();
+      return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
+    });
+    if (over === -1 || over === drag.index) return;
+    const next = moveKey(items.map((el) => el.dataset.gridKey!), drag.index, over);
+    drag.index = over;
+    orderRef.current = next;
+    setOrder(next);
+  }, []);
+
+  const onTilePointerEnd = useCallback(() => {
+    if (!dragRef.current) return;
+    dragRef.current = null;
+    setDragKey(null);
+    void persistOrder(orderRef.current, gridPrefs?.order ?? []);
+  }, [persistOrder, gridPrefs]);
+
+  const toggleEditing = useCallback(() => {
+    if (editing) {
+      // Leaving edit mode commits whatever order is on screen.
+      dragRef.current = null;
+      setDragKey(null);
+      void persistOrder(orderRef.current, gridPrefs?.order ?? []);
+    }
+    setEditing(!editing);
+  }, [editing, persistOrder, gridPrefs]);
+
   let grid: ReactNode;
   if (overview === null && loadError !== null) {
     grid = (
@@ -257,16 +350,55 @@ export function HomeDesktop() {
     );
   } else {
     grid = (
-      <ul className={GRID}>
-        {groups.map((g) => (
-          <li key={g.key} className="flex w-full justify-center">
-            <AppTile group={g} pending={pending[g.key]} onAction={runAction} />
+      <>
+        {/* Edit mode toggle + hint: mirrors Umbrel's long-press-to-reorder affordance,
+            exposed as a button so it's discoverable on desktop too. */}
+        <div className="mx-auto mb-4 flex w-full max-w-[56rem] items-center justify-end gap-3">
+          {editing ? (
+            <p className="mr-auto text-sm text-white/60">Drag tiles to reorder them.</p>
+          ) : null}
+          <button
+            type="button"
+            className={cn(GLASS_PILL, "min-h-9 px-3 md:min-h-8")}
+            aria-pressed={editing}
+            data-testid="home-grid-edit"
+            onClick={toggleEditing}
+          >
+            {editing ? "Done" : "Edit grid"}
+          </button>
+        </div>
+        <ul ref={listRef} className={cn(GRID, editing && "select-none")}>
+          {(orderedGroups ?? groups).map((g, i) => (
+            <li
+              key={g.key}
+              data-grid-key={g.key}
+              className={cn(
+                "flex w-full justify-center",
+                editing && "cursor-grab touch-none",
+                dragKey === g.key && "z-10 opacity-80",
+              )}
+              onPointerDown={editing ? (e) => onTilePointerDown(e, i) : undefined}
+              onPointerMove={editing ? onTilePointerMove : undefined}
+              onPointerUp={editing ? onTilePointerEnd : undefined}
+              onPointerCancel={editing ? onTilePointerEnd : undefined}
+            >
+              <AppTile
+                group={g}
+                pending={pending[g.key]}
+                onAction={runAction}
+                size={iconSize}
+                mono={mono}
+                openApp={openApp}
+                editing={editing}
+                dragging={dragKey === g.key}
+              />
+            </li>
+          ))}
+          <li className="flex w-full justify-center">
+            <AddProjectTile size={iconSize} />
           </li>
-        ))}
-        <li className="flex w-full justify-center">
-          <AddProjectTile />
-        </li>
-      </ul>
+        </ul>
+      </>
     );
   }
 

@@ -16,7 +16,7 @@ async function saveSlogan(page: Page, slogan: string): Promise<void> {
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Settings");
   const input = page.getByLabel("Slogan", { exact: true });
   await typeInto(input, slogan);
-  await page.getByRole("button", { name: "Save branding" }).click();
+  await page.getByRole("button", { name: "Save identity" }).click();
   await expect(toast(page, "Settings saved").first()).toBeVisible();
 }
 
@@ -25,7 +25,7 @@ test.describe("settings", () => {
     await page.goto("/settings");
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Settings");
     const slogan = page.getByLabel("Slogan", { exact: true });
-    const save = page.getByRole("button", { name: "Save branding" });
+    const save = page.getByRole("button", { name: "Save identity" });
     await waitForHydration(save);
     const original = await slogan.inputValue();
     await expect(save).toBeDisabled();
@@ -41,7 +41,7 @@ test.describe("settings", () => {
 
     await page.goto("/settings/appearance");
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Appearance");
-    for (const name of ["Save wallpaper", "Save accent", "Save login message"]) {
+    for (const name of ["Save logo", "Save wallpaper", "Save accent", "Save login message"]) {
       await expect(page.getByRole("button", { name }), name).toBeDisabled();
     }
   });

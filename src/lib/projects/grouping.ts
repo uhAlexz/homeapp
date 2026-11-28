@@ -2,6 +2,7 @@ import type {
   ContainerStats,
   ContainerSummary,
   DeploymentBrief,
+  GroupDomain,
   GroupStatus,
   ProjectAssignment,
   ProjectGroup,
@@ -22,6 +23,8 @@ export interface GroupingInput {
   stacks?: StackRecord[];
   /** Latest deployment per stack id. */
   latestDeployments?: Record<string, DeploymentBrief | null | undefined>;
+  /** Domains per registered project id (built from the domains table). */
+  domainsByProject?: ReadonlyMap<string, GroupDomain[]>;
 }
 
 export function aggregateStatus(containers: ContainerSummary[]): GroupStatus {
@@ -106,7 +109,7 @@ export function groupContainers(input: GroupingInput): ProjectGroup[] {
   const build = (
     base: Pick<
       ProjectGroup,
-      "key" | "projectId" | "slug" | "name" | "kind" | "composeProject" | "composePath" | "icon" | "description" | "stacks"
+      "key" | "projectId" | "slug" | "name" | "kind" | "composeProject" | "composePath" | "icon" | "description" | "stacks" | "domains"
     >,
     list: ContainerSummary[],
   ): ProjectGroup => {
@@ -164,6 +167,7 @@ export function groupContainers(input: GroupingInput): ProjectGroup[] {
         icon: p.icon,
         description: p.description ?? null,
         stacks: own.map(summarizeStack),
+        domains: input.domainsByProject?.get(p.id) ?? [],
       },
       registered.get(p.id) ?? [],
     );
@@ -184,6 +188,7 @@ export function groupContainers(input: GroupingInput): ProjectGroup[] {
           icon: null,
           description: null,
           stacks: [],
+          domains: [],
         },
         list,
       );
@@ -205,6 +210,7 @@ export function groupContainers(input: GroupingInput): ProjectGroup[] {
           icon: null,
           description: null,
           stacks: [],
+          domains: [],
         },
         ungrouped,
       ),

@@ -27,6 +27,9 @@ const CALL_EXAMPLE = `{
 
 const noopSubscribe = () => () => {};
 
+const CODE_BLOCK =
+  "min-w-0 flex-1 overflow-x-auto rounded-lg border border-border bg-muted p-3 font-mono text-[13px] whitespace-pre text-muted-foreground";
+
 export function McpClient({
   tools,
   tokenConfigured,
@@ -38,6 +41,24 @@ export function McpClient({
   // Origin is browser-only — SSR renders the relative endpoint.
   const origin = useSyncExternalStore(noopSubscribe, () => window.location.origin, () => "");
   const endpoint = `${origin}/api/mcp`;
+
+  // Client configs. YOUR_TOKEN stands in for the HOME_MCP_TOKEN value (never sent to the page).
+  const claudeDesktop = `{
+  "mcpServers": {
+    "home": {
+      "command": "npx",
+      "args": [
+        "mcp-remote",
+        "${endpoint}",
+        "--header",
+        "Authorization: Bearer YOUR_TOKEN"
+      ]
+    }
+  }
+}`;
+  const claudeCode = `claude mcp add --transport http home ${endpoint} --header "Authorization: Bearer YOUR_TOKEN"`;
+  const genericHttp = `POST ${endpoint}
+Authorization: Bearer YOUR_TOKEN`;
 
   return (
     <div className="space-y-6">
@@ -85,6 +106,48 @@ export function McpClient({
               {CALL_EXAMPLE}
             </pre>
           </details>
+        </CardContent>
+      </Card>
+
+      <Card size="sm">
+        <CardHeader>
+          <CardTitle>Connect your client</CardTitle>
+          <CardDescription>
+            Home speaks streamable HTTP MCP. Replace{" "}
+            <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs">YOUR_TOKEN</code> with the
+            value you set for HOME_MCP_TOKEN.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-5">
+          <div className="space-y-2" data-testid="mcp-connect-claude">
+            <p className="text-sm font-medium">Claude Desktop</p>
+            <p className="text-sm text-muted-foreground">
+              Add this to <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs">claude_desktop_config.json</code>,
+              then restart the app. Needs Node.js for mcp-remote.
+            </p>
+            <div className="flex items-start gap-2">
+              <pre className={CODE_BLOCK}>{claudeDesktop}</pre>
+              <CopyButton value={claudeDesktop} label="Copy Claude Desktop config" />
+            </div>
+          </div>
+          <div className="space-y-2" data-testid="mcp-connect-code">
+            <p className="text-sm font-medium">Claude Code</p>
+            <p className="text-sm text-muted-foreground">One command:</p>
+            <div className="flex items-start gap-2">
+              <pre className={CODE_BLOCK}>{claudeCode}</pre>
+              <CopyButton value={claudeCode} label="Copy Claude Code command" />
+            </div>
+          </div>
+          <div className="space-y-2" data-testid="mcp-connect-generic">
+            <p className="text-sm font-medium">Any other MCP client</p>
+            <p className="text-sm text-muted-foreground">
+              Use the streamable HTTP transport with this URL and header:
+            </p>
+            <div className="flex items-start gap-2">
+              <pre className={CODE_BLOCK}>{genericHttp}</pre>
+              <CopyButton value={genericHttp} label="Copy URL and header" />
+            </div>
+          </div>
         </CardContent>
       </Card>
 

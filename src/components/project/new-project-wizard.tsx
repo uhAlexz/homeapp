@@ -42,6 +42,8 @@ const CONTROL = "h-9 max-md:h-11";
 const HELP = "text-xs text-muted-foreground";
 const ERROR = "text-xs text-destructive";
 const CHOICES: StackSourceChoice[] = ["editor", "template", "local", "git", "empty"];
+/** sessionStorage key: a compose file dropped on /projects is handed to this wizard. */
+const COMPOSE_DROP_KEY = "home.composeDrop";
 
 function looksAbsolute(p: string): boolean {
   return p.startsWith("/") || /^[a-zA-Z]:[\\/]/.test(p) || p.startsWith("\\\\");
@@ -53,14 +55,16 @@ function looksAbsolute(p: string): boolean {
  * request where possible and lands on the live deployment log. For Git there is no review step:
  * GitSourceForm creates the project (once) and then the stack itself.
  */
-export function NewProjectWizard() {
+export function NewProjectWizard({ initialCompose }: { initialCompose?: string }) {
   const router = useRouter();
+  // `initialCompose` replaces the starter text (e.g. a dropped file in tests).
+  const starterCompose = initialCompose ?? STARTER_COMPOSE;
   const [step, setStep] = useState<Step>(1);
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [icon, setIcon] = useState<string | null>(null);
   const [choice, setChoice] = useState<StackSourceChoice>("editor");
-  const [compose, setCompose] = useState(STARTER_COMPOSE);
+  const [compose, setCompose] = useState(starterCompose);
   const [composePath, setComposePath] = useState("");
   const [deploy, setDeploy] = useState(true);
   const [submitting, setSubmitting] = useState(false);
@@ -83,7 +87,7 @@ export function NewProjectWizard() {
     (name.trim() !== "" ||
       description.trim() !== "" ||
       icon !== null ||
-      compose !== STARTER_COMPOSE ||
+      compose !== starterCompose ||
       composePath.trim() !== "" ||
       gitDirty);
   useBeforeUnload(dirty);
@@ -94,6 +98,23 @@ export function NewProjectWizard() {
     shownStep.current = step;
     headingRef.current?.focus();
   }, [step]);
+
+  // A compose file dropped on /projects arrives via sessionStorage (the editor renders
+  // STARTER_COMPOSE on the server, so this can only run after hydration).
+  useEffect(() => {
+    void Promise.resolve().then(() => {
+      try {
+        const dropped = window.sessionStorage.getItem(COMPOSE_DROP_KEY);
+        if (!dropped) return;
+        window.sessionStorage.removeItem(COMPOSE_DROP_KEY);
+        setCompose(dropped);
+        setChoice("editor");
+        toast.success("Compose file imported — name the project to finish.");
+      } catch {
+        // Storage unavailable — nothing to import.
+      }
+    });
+  }, []);
 
   function validateStep(target: Step): boolean {
     if (target >= 2 && !name.trim()) {

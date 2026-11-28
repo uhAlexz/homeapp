@@ -4,6 +4,7 @@ import { useCallback, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api-client";
+import type { GridPrefs } from "@/lib/grid-prefs";
 
 /** Mobile targets are ≥44px; desktop stays Dokploy-compact. */
 export const TOUCH = "h-11 md:h-8";
@@ -33,11 +34,12 @@ export interface SettingsSnapshot {
   logoFile: string | null;
   loginBackground: string;
   loginMessage: string;
+  gridPrefs: GridPrefs | null;
 }
 
 export const IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp"] as const;
 export const IMAGE_ACCEPT = IMAGE_TYPES.join(",");
-export const MAX_IMAGE_BYTES = 1024 * 1024;
+export const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 
 export function isImageFile(file: File): boolean {
   return (IMAGE_TYPES as readonly string[]).includes(file.type);
@@ -46,12 +48,12 @@ export function isImageFile(file: File): boolean {
 /** Client-side checks before an upload; returns an error message or null. */
 export function checkImageFile(file: File): string | null {
   if (!isImageFile(file)) return "That file isn't a PNG, JPEG or WebP image. Pick one of those instead.";
-  if (file.size > MAX_IMAGE_BYTES) return "That image is larger than 1 MB. Pick a smaller one or resize it.";
+  if (file.size > MAX_IMAGE_BYTES) return "That image is larger than 8 MB. Pick a smaller one or resize it.";
   return null;
 }
 
 function uploadErrorMessage(status: number, fallback: string): string {
-  if (status === 413) return "That image is larger than 1 MB. Pick a smaller one or resize it.";
+  if (status === 413) return "That image is larger than 8 MB. Pick a smaller one or resize it.";
   if (status === 415) return "That file isn't a PNG, JPEG or WebP image. Pick one of those instead.";
   return fallback || "Upload failed. Try again.";
 }

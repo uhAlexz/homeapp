@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
@@ -130,7 +130,8 @@ const itemClass =
 /**
  * Umbrel-style glass dock, fixed bottom-centre.
  * - `home`: visible at every breakpoint, adds a Search item that opens the command menu.
- * - `app`: mobile-only primary nav for management pages (`md:hidden`).
+ * - `app`: mobile-only primary nav for management pages (`md:hidden`); slides away while
+ *   scrolling down and comes back on the way up.
  */
 export function Dock({
   variant = "home",
@@ -144,13 +145,47 @@ export function Dock({
   const { hover, magnify } = useDockPointer();
   const mouseX = useMotionValue<number>(Number.POSITIVE_INFINITY);
   const showSearch = variant === "home";
+  // app variant only: hide while the user scrolls down the page (window scrolls on <md).
+  const [scrollHidden, setScrollHidden] = useState(false);
+
+  useEffect(() => {
+    if (variant !== "app") return;
+    // Hide after ~8px of downward scroll; show again after ~8px back up (deadband vs jitter).
+    let lastY = window.scrollY;
+    let hiddenNow = false;
+    const onScroll = () => {
+      const y = window.scrollY;
+      if (y <= 96) {
+        if (hiddenNow) {
+          hiddenNow = false;
+          setScrollHidden(false);
+        }
+        lastY = y;
+        return;
+      }
+      if (!hiddenNow && y - lastY > 8) {
+        hiddenNow = true;
+        setScrollHidden(true);
+      } else if (hiddenNow && y - lastY < -8) {
+        hiddenNow = false;
+        setScrollHidden(false);
+      } else {
+        return;
+      }
+      lastY = y;
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, [variant]);
 
   return (
     <div
       className={cn(
         "pointer-events-none fixed inset-x-0 bottom-0 z-40 flex justify-center px-3",
         "pb-[max(var(--dock-offset),env(safe-area-inset-bottom))]",
-        variant === "app" && "md:hidden",
+        variant === "app" &&
+          "transition-transform duration-200 ease-standard motion-reduce:transition-none md:hidden",
+        variant === "app" && scrollHidden && "translate-y-[calc(100%+1rem)]",
         className,
       )}
     >

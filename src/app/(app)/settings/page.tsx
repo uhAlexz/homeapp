@@ -10,7 +10,7 @@ export const metadata = { title: "Settings" };
 export default async function SettingsGeneralPage() {
   const s = await getInstanceSettings();
   return (
-    <SettingsPage title="Settings" description="Your Home's name, slogan and logo.">
+    <SettingsPage title="Settings" description="Your Home's name and the line under the greeting.">
       <GeneralSettings
         settings={{
           title: s.title,

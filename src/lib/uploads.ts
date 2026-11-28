@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { uploadsDir } from "./db/client";
 
-export const MAX_UPLOAD_BYTES = 1024 * 1024; // 1 MB
+export const MAX_UPLOAD_BYTES = 8 * 1024 * 1024; // 8 MB
 
 export type ImageKind = "png" | "jpeg" | "webp";
 
@@ -48,7 +48,7 @@ export const IMAGE_EXTENSIONS: Record<ImageKind, string> = {
 export function saveUploadImage(fileName: string, data: Buffer): string {
   if (data.length === 0) throw new UploadError("Empty file", 400);
   if (data.length > MAX_UPLOAD_BYTES) {
-    throw new UploadError("File is larger than 1 MB", 413);
+    throw new UploadError("File is larger than 8 MB", 413);
   }
   const kind = detectImageKind(data);
   if (!kind) {

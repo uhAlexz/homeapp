@@ -8,6 +8,7 @@ import { writeAudit } from "@/lib/db/audit";
 import { getDb, type Db } from "@/lib/db/client";
 import {
   deployments,
+  domains,
   projectContainers,
   projects,
   stacks,
@@ -20,6 +21,7 @@ import type {
   ContainerStats,
   ContainerSummary,
   DeploymentBrief,
+  GroupDomain,
   LogLine,
   ProjectGroup,
 } from "@/lib/docker/types";
@@ -109,12 +111,30 @@ export async function loadGroups(
   );
   const stats = Object.fromEntries(statsEntries);
 
-  const [projectRows, assignmentRows, stackRows, latestRows] = await Promise.all([
+  const [projectRows, assignmentRows, stackRows, latestRows, domainRows] = await Promise.all([
     db.select().from(projects),
     db.select().from(projectContainers),
     db.select().from(stacks).orderBy(asc(stacks.createdAt)),
     latestDeploymentRows(db),
+    db.select().from(domains),
   ]);
+
+  // Domains belong to stacks; the grid wants them per project.
+  const projectOfStack = new Map(stackRows.map((s) => [s.id, s.projectId]));
+  const domainsByProject = new Map<string, GroupDomain[]>();
+  for (const d of domainRows) {
+    const projectId = projectOfStack.get(d.stackId);
+    if (!projectId) continue;
+    const list = domainsByProject.get(projectId) ?? [];
+    list.push({
+      provider: d.provider,
+      hostname: d.hostname,
+      hostPort: d.hostPort,
+      path: d.path,
+      status: d.status,
+    });
+    domainsByProject.set(projectId, list);
+  }
 
   return {
     groups: groupContainers({
@@ -124,6 +144,7 @@ export async function loadGroups(
       assignments: assignmentRows,
       stacks: stackRows,
       latestDeployments: Object.fromEntries(latestRows.map((d) => [d.stackId, toDeploymentBrief(d)])),
+      domainsByProject,
     }),
     demoMode: client.mode === "demo",
     docker,

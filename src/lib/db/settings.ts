@@ -5,6 +5,7 @@ import { instanceSettings, type InstanceSettings } from "./schema";
 import { parseLoginBackground } from "@/lib/login-background";
 import { LEGACY_WALLPAPER_IDS, LOGO_PRESETS, WALLPAPER_IDS } from "@/lib/constants";
 import { normalizeWallpaperId } from "@/lib/wallpapers";
+import { gridPrefsSchema, parseGridPrefs } from "@/lib/grid-prefs";
 
 export const SETTINGS_ID = 1;
 
@@ -22,6 +23,8 @@ export const settingsPatchSchema = z.object({
   loginBackgroundPreset: z
     .enum([...WALLPAPER_IDS, ...(Object.keys(LEGACY_WALLPAPER_IDS) as (keyof typeof LEGACY_WALLPAPER_IDS)[])])
     .transform((v) => normalizeWallpaperId(v)!),
+  /** Home app-grid prefs; sent keys merge into the stored object. */
+  gridPrefs: gridPrefsSchema,
 });
 
 /** Accepted input (legacy wallpaper ids allowed). */
@@ -49,7 +52,7 @@ export async function updateInstanceSettings(
   const parsed = settingsPatchSchema.partial().parse(patch);
   // Ensure the singleton row exists — on a fresh database the UPDATE below
   // would otherwise match zero rows and the defaults would be returned.
-  await getInstanceSettings(db);
+  const before = await getInstanceSettings(db);
   const update: Partial<typeof instanceSettings.$inferInsert> = {
     updatedAt: new Date(),
   };
@@ -64,6 +67,11 @@ export async function updateInstanceSettings(
   if (parsed.loginMessage !== undefined) update.loginMessage = parsed.loginMessage;
   if (parsed.loginBackgroundPreset !== undefined) {
     update.loginBackground = `preset:${parsed.loginBackgroundPreset}`;
+  }
+  if (parsed.gridPrefs !== undefined) {
+    // Keys merge: a PATCH can carry only the pref it changes (e.g. just "order").
+    // parseGridPrefs drops any stale/garbage keys that snuck into the column.
+    update.gridPrefs = { ...parseGridPrefs(before.gridPrefs), ...parsed.gridPrefs };
   }
   await db
     .update(instanceSettings)
