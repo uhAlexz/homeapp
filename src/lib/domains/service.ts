@@ -491,7 +491,7 @@ async function publishHostPort(
             : `Unpublished port ${args.containerPort}`,
       },
     },
-    { db, runner: deps.runner, dataDir: deps.dataDir },
+    { db, runner: deps.runner, docker: deps.docker ?? undefined, dataDir: deps.dataDir },
   );
   return toDeploymentView(deployment);
 }

@@ -153,6 +153,9 @@ describe("host port domains", () => {
     expect(readFileSync(stack.composePath!, "utf8")).toContain("9090:81");
     await waitForDeployment(res.deployment!.id, { db });
 
+    // The publish redeploy resolves pending itself once the binding exists.
+    expect((await db.select().from(domains).where(eq(domains.id, res.domain.id)))[0].status).toBe("active");
+
     const chk = await checkDomain(res.domain.id, deps());
     expect(chk.checks).toEqual({ published: true });
     expect(chk.domain.status).toBe("active");

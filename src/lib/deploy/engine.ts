@@ -12,6 +12,7 @@ import {
 import { dataDir, getDb, type Db } from "@/lib/db/client";
 import {
   deployments,
+  domains,
   projects,
   stacks,
   type Deployment,
@@ -19,6 +20,7 @@ import {
   type DeploymentTrigger,
   type Stack,
 } from "@/lib/db/schema";
+import { getDocker, type DockerClient } from "@/lib/docker";
 import { ServiceError } from "@/lib/errors";
 import { gitSteps } from "@/lib/git/steps";
 import { notify } from "@/lib/notifications/service";
@@ -88,6 +90,7 @@ export interface EnqueueInput {
 export interface EngineDeps {
   db?: Db;
   runner?: ComposeRunner;
+  docker?: DockerClient | null;
   /** Root for `deployments/<id>.log`. Default HOME_DATA_DIR. */
   dataDir?: string;
 }
@@ -100,6 +103,7 @@ interface Job {
   actionSummary: string;
   db: Db;
   runner: ComposeRunner;
+  docker: DockerClient;
   logFile: string;
   controller: AbortController;
   done: Promise<Deployment>;
@@ -299,6 +303,7 @@ async function getDeploymentRow(db: Db, id: string): Promise<Deployment | null> 
 export async function enqueueDeployment(input: EnqueueInput, deps: EngineDeps = {}): Promise<Deployment> {
   const db = deps.db ?? getDb();
   const runner = deps.runner ?? getComposeRunner();
+  const docker = deps.docker ?? getDocker();
   const stack = await getStack(db, input.stackId);
   const action = input.action ?? "deploy";
   const steps = input.steps ?? defaultSteps(stack, action, { removeVolumes: input.meta?.removeVolumes, db });
@@ -333,6 +338,7 @@ export async function enqueueDeployment(input: EnqueueInput, deps: EngineDeps = 
     actionSummary: ACTION_SUMMARY[action],
     db,
     runner,
+    docker,
     logFile,
     controller: new AbortController(),
     done,
@@ -411,6 +417,66 @@ async function notifyDeployment(
   }
 }
 
+/**
+ * Domains go `pending` while their publish redeploy runs; flip them here.
+ * On success the binding is verified against the live containers so a `down`
+ * or a partial publish can't leave a domain showing active.
+ */
+async function resolvePendingDomains(job: Job, stack: Stack | null, status: DeploymentStatus): Promise<void> {
+  try {
+    const pending = await job.db
+      .select()
+      .from(domains)
+      .where(and(eq(domains.stackId, job.stackId), eq(domains.status, "pending")));
+    if (!pending.length) return;
+
+    if (status !== "success") {
+      await job.db
+        .update(domains)
+        .set({
+          status: "error",
+          lastError:
+            status === "cancelled"
+              ? "The redeploy was cancelled before the port was published."
+              : "The redeploy failed before the port was published.",
+          updatedAt: new Date(),
+        })
+        .where(and(eq(domains.stackId, job.stackId), eq(domains.status, "pending")));
+      return;
+    }
+
+    const bound = new Set<string>();
+    let dockerError: string | null = null;
+    try {
+      for (const c of await job.docker.listContainers()) {
+        if (c.composeProject !== stack?.composeProject) continue;
+        for (const p of c.ports ?? []) {
+          if (p.publicPort) bound.add(`${p.publicPort}:${p.privatePort}`);
+        }
+      }
+    } catch (err) {
+      dockerError = err instanceof Error ? err.message : "Could not reach Docker.";
+    }
+
+    for (const d of pending) {
+      const ok = d.hostPort !== null && bound.has(`${d.hostPort}:${d.containerPort}`);
+      await job.db
+        .update(domains)
+        .set({
+          status: ok ? "active" : "error",
+          lastError: ok
+            ? null
+            : (dockerError ??
+              `The redeploy finished but port ${d.hostPort ?? d.containerPort} isn't published.`),
+          updatedAt: new Date(),
+        })
+        .where(eq(domains.id, d.id));
+    }
+  } catch (err) {
+    console.error("pending domain resolution failed", err);
+  }
+}
+
 async function runJob(job: Job): Promise<void> {
   const log = (text: string, stream: DeployLogLine["stream"] = "system") =>
     writeLogLine(job.logFile, { ts: new Date().toISOString(), stream, text });
@@ -456,11 +522,13 @@ async function runJob(job: Job): Promise<void> {
       if (typeof out === "string" && out) summary = out;
     }
     log("Deployment finished successfully.");
+    await resolvePendingDomains(job, stack, "success");
     await finish(job, "success", { summary: job.metaSummary ?? summary ?? job.actionSummary, error: null });
     void notifyDeployment(job.db, stack, "success");
   } catch (err) {
     if (job.controller.signal.aborted) {
       log("Deployment cancelled.");
+      await resolvePendingDomains(job, stack, "cancelled");
       await finish(job, "cancelled", {
         summary: "Cancelled",
         error: serializeDeploymentError({ code: "cancelled", message: "Cancelled before it finished." }),
@@ -474,6 +542,7 @@ async function runJob(job: Job): Promise<void> {
       for (const line of err.output.split("\n").slice(-20)) if (line.trim()) log(line, "stderr");
     }
     if (!(err instanceof ComposeRunError) && !(err instanceof ServiceError)) console.error("deployment failed", err);
+    await resolvePendingDomains(job, stack, "failed");
     await finish(job, "failed", { summary: "Failed", error: serializeDeploymentError(info) }).catch((e) =>
       console.error("deployment status update failed", e),
     );
