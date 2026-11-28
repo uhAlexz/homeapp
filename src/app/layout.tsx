@@ -6,6 +6,7 @@ import "./globals.css";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { ServiceWorkerRegister } from "@/components/sw-register";
+import { ContextMenuProvider } from "@/components/context-menu/provider";
 
 export const metadata: Metadata = {
   title: {
@@ -35,7 +36,10 @@ export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="en" className="dark h-full antialiased">
       <body className="min-h-full flex flex-col bg-background text-foreground">
-        <TooltipProvider delayDuration={300}>{children}</TooltipProvider>
+        {/* Global custom context menu: the browser menu never shows (Shift + right-click excepted). */}
+        <ContextMenuProvider>
+          <TooltipProvider delayDuration={300}>{children}</TooltipProvider>
+        </ContextMenuProvider>
         {/* Top-centre so toasts never collide with the bottom dock; clear the notch on phones.
             Defaults (4s, close button) live in components/ui/sonner.tsx. */}
         <Toaster
