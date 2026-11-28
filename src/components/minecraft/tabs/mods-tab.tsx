@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { apiFetch } from "@/lib/api-client";
 import { formatBytes } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -35,6 +36,18 @@ interface ModSearchResult {
   hits: ModHit[];
   total: number;
   kind: "mod" | "plugin";
+}
+
+interface ModVersionView {
+  id: string;
+  versionNumber: string;
+  name: string;
+  versionType: string;
+  gameVersions: string[];
+  loaders: string[];
+  datePublished: string;
+  downloads: number;
+  fileSize: number;
 }
 
 interface PackFileView {
@@ -83,6 +96,10 @@ export function MinecraftModsTab() {
   const [searchError, setSearchError] = useState<{ message: string; hint?: string } | null>(null);
   const [installing, setInstalling] = useState<string | null>(null);
   const [installed, setInstalled] = useState<Set<string>>(new Set());
+  // Version picker: lazily loaded per project on first open; `picked` holds the
+  // chosen version id (absent = newest compatible).
+  const [versions, setVersions] = useState<Record<string, ModVersionView[] | "loading" | "error">>({});
+  const [picked, setPicked] = useState<Record<string, string>>({});
   const seqRef = useRef(0);
 
   // Files already in the add-on dir (via the Files API, when present).
@@ -142,11 +159,21 @@ export function MinecraftModsTab() {
     void Promise.resolve().then(() => search(""));
   }, [search]);
 
+  async function loadVersions(hit: ModHit) {
+    if (versions[hit.projectId] && versions[hit.projectId] !== "error") return;
+    setVersions((prev) => ({ ...prev, [hit.projectId]: "loading" }));
+    const out = await apiFetch<{ versions: ModVersionView[] }>(
+      `/api/minecraft/servers/${server.id}/mods/versions?project=${encodeURIComponent(hit.projectId)}`,
+    );
+    setVersions((prev) => ({ ...prev, [hit.projectId]: out.ok ? out.data.versions : "error" }));
+  }
+
   async function install(hit: ModHit) {
     if (installing) return;
     setInstalling(hit.projectId);
+    const versionId = picked[hit.projectId];
     const out = await apiFetch(`/api/minecraft/servers/${server.id}/mods`, {
-      json: { projectId: hit.projectId },
+      json: { projectId: hit.projectId, ...(versionId ? { versionId } : {}) },
     });
     setInstalling(null);
     if (!out.ok) {
@@ -244,7 +271,10 @@ export function MinecraftModsTab() {
 
           {result ? (
             <ul className="divide-y divide-border rounded-lg border border-border" data-testid="mc-mod-results">
-              {result.hits.map((hit) => (
+              {result.hits.map((hit) => {
+                const vs = versions[hit.projectId];
+                const vlist = Array.isArray(vs) ? vs : null;
+                return (
                 <li key={hit.projectId} className="flex min-w-0 items-start gap-3 px-3 py-3" data-testid={`mc-mod-${testIdFor(hit.slug)}`}>
                   <span aria-hidden className="flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-md border border-border bg-muted text-muted-foreground">
                     {hit.iconUrl ? (
@@ -262,6 +292,52 @@ export function MinecraftModsTab() {
                       <span className="tabular-nums">{fmtDownloads(hit.downloads)} downloads</span>
                     </span>
                   </span>
+                  <Select
+                    value={picked[hit.projectId] ?? "__latest"}
+                    onValueChange={(v) =>
+                      setPicked((prev) => {
+                        const next = { ...prev };
+                        if (v === "__latest") delete next[hit.projectId];
+                        else next[hit.projectId] = v;
+                        return next;
+                      })
+                    }
+                    onOpenChange={(open) => {
+                      if (open) void loadVersions(hit);
+                    }}
+                    disabled={installing !== null || installed.has(hit.projectId)}
+                  >
+                    <SelectTrigger
+                      className="h-8 w-[7.5rem] shrink-0 gap-1 max-md:h-11 max-md:w-[6rem]"
+                      aria-label={`Version for ${hit.title}`}
+                      data-testid={`mc-mod-version-${testIdFor(hit.slug)}`}
+                    >
+                      <SelectValue placeholder="latest" />
+                    </SelectTrigger>
+                    <SelectContent align="end" className="max-h-72">
+                      <SelectItem value="__latest">
+                        latest{vlist?.[0] ? ` (${vlist[0].versionNumber})` : ""}
+                      </SelectItem>
+                      {vlist
+                        ? vlist.map((v) => (
+                            <SelectItem key={v.id} value={v.id}>
+                              <span className="truncate">{v.versionNumber}</span>
+                              {v.versionType !== "release" ? (
+                                <span className="ml-1 text-muted-foreground">{v.versionType}</span>
+                              ) : null}
+                            </SelectItem>
+                          ))
+                        : vs === "error" ? (
+                            <SelectItem value="__err" disabled>
+                              Couldn&rsquo;t load versions
+                            </SelectItem>
+                          ) : (
+                            <SelectItem value="__loading" disabled>
+                              Loading…
+                            </SelectItem>
+                          )}
+                    </SelectContent>
+                  </Select>
                   <Button
                     variant="outline"
                     size="sm"
@@ -274,7 +350,8 @@ export function MinecraftModsTab() {
                     {installed.has(hit.projectId) ? "Installed" : "Install"}
                   </Button>
                 </li>
-              ))}
+                );
+              })}
             </ul>
           ) : searching ? (
             <p className="flex items-center gap-2 text-sm text-muted-foreground">

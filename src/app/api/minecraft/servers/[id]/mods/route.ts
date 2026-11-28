@@ -28,7 +28,7 @@ export async function GET(req: NextRequest, ctx: Ctx) {
   }
 }
 
-/** Body: { projectId } → install the newest compatible file into mods/ or plugins/. */
+/** Body: { projectId, versionId? } → install a compatible file into mods/ or plugins/. */
 export async function POST(req: NextRequest, ctx: Ctx) {
   const auth = await guard(req, { mutating: true });
   if (isAuthError(auth)) return auth;
@@ -36,7 +36,12 @@ export async function POST(req: NextRequest, ctx: Ctx) {
   const body = await parseBody(req, installModSchema);
   if ("response" in body) return body.response;
   try {
-    const result = await installServerMod(id, body.data.projectId, { userId: auth.id });
+    const result = await installServerMod(
+      id,
+      body.data.projectId,
+      { ...(body.data.versionId ? { versionId: body.data.versionId } : {}) },
+      { userId: auth.id },
+    );
     return NextResponse.json(result, { status: 201 });
   } catch (err) {
     return handleError(err, "Could not install the mod");

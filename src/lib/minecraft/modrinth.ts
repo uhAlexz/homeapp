@@ -216,7 +216,11 @@ interface RawVersion {
   id?: string;
   name?: string;
   version_number?: string;
+  version_type?: string;
+  game_versions?: string[];
+  loaders?: string[];
   date_published?: string;
+  downloads?: number;
   files?: {
     url?: string;
     filename?: string;
@@ -254,20 +258,31 @@ export function modrinthVersionsUrl(projectId: string, loaders: string[], gameVe
   return `${MODRINTH_API}/project/${encodeURIComponent(projectId)}/version?${params.toString()}`;
 }
 
+/** One row of the version picker — enough to pick + label a specific build. */
+export interface ModVersionSummary {
+  id: string;
+  /** `version_number` — "2.11.0-beta.2", the value users recognise. */
+  versionNumber: string;
+  /** Display name — usually "<version> for <game version>". */
+  name: string;
+  versionType: string;
+  gameVersions: string[];
+  loaders: string[];
+  datePublished: string;
+  downloads: number;
+  /** Primary file size in bytes (0 when unknown). */
+  fileSize: number;
+}
+
 /**
- * Resolve + download the newest compatible file for a project.
- * Throws 400 when the project is client-side only or the wrong kind, 404 when
- * no version matches the loader/game-version filters.
+ * Fetch + validate a project and its compatible version list (loader + game
+ * version filtered, newest first, versions without files dropped).
  */
-export async function fetchModFile(
+async function projectWithVersions(
   projectId: string,
   input: { kind: ModKind; loaders: string[]; gameVersion?: string },
-  deps: ModrinthDeps = {},
-): Promise<ResolvedModFile> {
-  if (deps.demo === true || (deps.demo !== false && isDemoMode())) {
-    return demoModFile(projectId, input.kind);
-  }
-
+  deps: ModrinthDeps,
+): Promise<{ id: string; slug: string; title: string; list: RawVersion[] }> {
   const project = (await getJson(deps, `${MODRINTH_API}/project/${encodeURIComponent(projectId)}`, "project")) as {
     id?: string;
     slug?: string;
@@ -305,20 +320,83 @@ export async function fetchModFile(
   const list = (Array.isArray(versions) ? versions : [])
     .filter((v) => Array.isArray(v.files) && v.files.length > 0)
     .sort((a, b) => (b.date_published ?? "").localeCompare(a.date_published ?? ""));
-  const version = list[0];
+  return { id: project.id ?? projectId, slug: project.slug ?? projectId, title: project.title ?? projectId, list };
+}
+
+/** The project's compatible versions for the picker — newest first. */
+export async function listModVersions(
+  projectId: string,
+  input: { kind: ModKind; loaders: string[]; gameVersion?: string },
+  deps: ModrinthDeps = {},
+): Promise<ModVersionSummary[]> {
+  if (deps.demo === true || (deps.demo !== false && isDemoMode())) {
+    return [
+      {
+        id: "demo-version",
+        versionNumber: "1.0.0",
+        name: "1.0.0 (demo)",
+        versionType: "release",
+        gameVersions: input.gameVersion ? [input.gameVersion] : ["1.21.1"],
+        loaders: input.loaders,
+        datePublished: "2024-01-01T00:00:00Z",
+        downloads: 1000,
+        fileSize: 1024,
+      },
+    ];
+  }
+  const { list } = await projectWithVersions(projectId, input, deps);
+  return list.map((v) => {
+    const primary = v.files!.find((f) => f.primary === true) ?? v.files![0];
+    return {
+      id: String(v.id ?? ""),
+      versionNumber: String(v.version_number ?? v.name ?? v.id ?? ""),
+      name: String(v.name ?? v.version_number ?? v.id ?? ""),
+      versionType: String(v.version_type ?? "release"),
+      gameVersions: Array.isArray(v.game_versions) ? v.game_versions.filter((x): x is string => typeof x === "string") : [],
+      loaders: Array.isArray(v.loaders) ? v.loaders.filter((x): x is string => typeof x === "string") : [],
+      datePublished: String(v.date_published ?? ""),
+      downloads: typeof v.downloads === "number" ? v.downloads : 0,
+      fileSize: typeof primary?.size === "number" ? primary.size : 0,
+    };
+  });
+}
+
+/**
+ * Resolve + download a compatible file for a project — the newest matching
+ * version, or `input.versionId` to pin a specific one.
+ * Throws 400 when the project is client-side only or the wrong kind, 404 when
+ * no version matches the loader/game-version filters.
+ */
+export async function fetchModFile(
+  projectId: string,
+  input: { kind: ModKind; loaders: string[]; gameVersion?: string; versionId?: string },
+  deps: ModrinthDeps = {},
+): Promise<ResolvedModFile> {
+  if (deps.demo === true || (deps.demo !== false && isDemoMode())) {
+    return demoModFile(projectId, input.kind);
+  }
+
+  const { id: pid, slug, title, list } = await projectWithVersions(projectId, input, deps);
+  const version = input.versionId ? list.find((v) => v.id === input.versionId) : list[0];
   if (!version) {
-    throw new ServiceError(404, `No ${project.title ?? projectId} version matches this server.`, {
-      code: "no_compatible_version",
-      hint: input.gameVersion
-        ? `It has no release for Minecraft ${input.gameVersion} on ${input.loaders.join(" / ")}.`
-        : `It has no release for ${input.loaders.join(" / ")}.`,
-    });
+    throw new ServiceError(
+      404,
+      input.versionId ? `That ${title} version doesn't match this server.` : `No ${title} version matches this server.`,
+      {
+        code: "no_compatible_version",
+        hint: input.versionId
+          ? `It isn't published for Minecraft ${input.gameVersion ?? "this version"} on ${input.loaders.join(" / ")}.`
+          : input.gameVersion
+            ? `It has no release for Minecraft ${input.gameVersion} on ${input.loaders.join(" / ")}.`
+            : `It has no release for ${input.loaders.join(" / ")}.`,
+      },
+    );
   }
   const file =
     version.files!.find((f) => f.primary === true && typeof f.url === "string" && typeof f.filename === "string") ??
     version.files!.find((f) => typeof f.url === "string" && typeof f.filename === "string");
   if (!file) {
-    throw new ServiceError(404, `${project.title ?? projectId} has no downloadable file for this server.`, {
+    throw new ServiceError(404, `${title} has no downloadable file for this server.`, {
       code: "no_compatible_version",
     });
   }
@@ -353,9 +431,9 @@ export async function fetchModFile(
   }
 
   return {
-    projectId: project.id ?? projectId,
-    slug: project.slug ?? projectId,
-    title: project.title ?? projectId,
+    projectId: pid,
+    slug,
+    title,
     versionId: version.id ?? "",
     versionName: version.version_number ?? version.name ?? "",
     fileName: file.filename!,

@@ -18,6 +18,7 @@ import {
   getMinecraftServer,
   importMinecraftPack,
   installServerMod,
+  listServerModVersions,
   previewMinecraftPack,
   renameMinecraftServer,
   searchServerMods,
@@ -407,7 +408,7 @@ describe("searchServerMods / installServerMod", () => {
     expect(result.kind).toBe("plugin");
     expect(result.hits[0].slug).toBe("viaversion");
 
-    const { installed } = await installServerMod(server.id, "via", d);
+    const { installed } = await installServerMod(server.id, "via", {}, d);
     expect(installed.path).toBe("plugins/ViaVersion-5.0.0.jar");
 
     const [project] = await db.select().from(projects).where(eq(projects.slug, "minecraft"));
@@ -426,9 +427,41 @@ describe("searchServerMods / installServerMod", () => {
       "/project/lithium": () => ({ json: { id: "lithium", slug: "lithium", title: "Lithium", project_type: "mod", server_side: "optional" } }),
       "cdn.test/l.jar": () => ({ bytes: LITHIUM_JAR }),
     });
-    const { installed } = await installServerMod(server.id, "lithium", { ...deps(), modrinth: { fetch: fetcher, demo: false } });
+    const { installed } = await installServerMod(server.id, "lithium", {}, { ...deps(), modrinth: { fetch: fetcher, demo: false } });
     expect(installed.kind).toBe("mod");
     expect(installed.path).toBe("mods/lithium.jar");
+  });
+
+  it("installs a pinned version and lists compatible versions", async () => {
+    const { server, deployment } = await createMinecraftServer(FABRIC, deps());
+    await waitForDeployment(deployment.id);
+    const fetcher = fakeFetch({
+      "/project/lithium/version": () => ({
+        json: [
+          { id: "v2", version_number: "0.13", date_published: "2024-02-01", files: [{ url: "https://cdn.test/l2.jar", filename: "lithium-new.jar", primary: true, hashes: {} }] },
+          { id: "v1", version_number: "0.12", date_published: "2024-01-01", files: [{ url: "https://cdn.test/l.jar", filename: "lithium.jar", primary: true, hashes: {} }] },
+        ],
+      }),
+      "/project/lithium": () => ({ json: { id: "lithium", slug: "lithium", title: "Lithium", project_type: "mod", server_side: "optional" } }),
+      "cdn.test/l2.jar": () => ({ bytes: LITHIUM_JAR }),
+      "cdn.test/l.jar": () => ({ bytes: LITHIUM_JAR }),
+    });
+    const d = { ...deps(), modrinth: { fetch: fetcher, demo: false } };
+
+    const { versions } = await listServerModVersions(server.id, "lithium", d);
+    expect(versions.map((v) => v.id)).toEqual(["v2", "v1"]);
+    expect(versions[0].versionNumber).toBe("0.13");
+
+    // Pin the older version — the pinned file wins over the newest.
+    const { installed } = await installServerMod(server.id, "lithium", { versionId: "v1" }, d);
+    expect(installed.path).toBe("mods/lithium.jar");
+    expect(installed.versionName).toBe("0.12");
+
+    // An id outside the compatible list 404s with the pinned message.
+    await expect(installServerMod(server.id, "lithium", { versionId: "nope" }, d)).rejects.toMatchObject({
+      status: 404,
+      code: "no_compatible_version",
+    });
   });
 
   it("400s on vanilla and Bedrock servers for both search and install", async () => {
@@ -439,9 +472,9 @@ describe("searchServerMods / installServerMod", () => {
     const d = { ...deps(), modrinth: { demo: false } };
 
     await expect(searchServerMods(vanilla.server.id, "", {}, d)).rejects.toMatchObject({ status: 400, code: "unsupported_type" });
-    await expect(installServerMod(vanilla.server.id, "x", d)).rejects.toMatchObject({ status: 400, code: "unsupported_type" });
+    await expect(installServerMod(vanilla.server.id, "x", {}, d)).rejects.toMatchObject({ status: 400, code: "unsupported_type" });
     await expect(searchServerMods(bedrock.server.id, "", {}, d)).rejects.toMatchObject({ status: 400, code: "unsupported_type" });
-    await expect(installServerMod(bedrock.server.id, "x", d)).rejects.toMatchObject({ status: 400, code: "unsupported_type" });
+    await expect(installServerMod(bedrock.server.id, "x", {}, d)).rejects.toMatchObject({ status: 400, code: "unsupported_type" });
   });
 });
 
