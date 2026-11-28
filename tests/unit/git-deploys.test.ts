@@ -8,13 +8,14 @@ import { setComposeRunnerForTests } from "@/lib/compose";
 import { MockComposeRunner } from "@/lib/compose/mock";
 import { createTestDb, type Db } from "@/lib/db/client";
 import { deployments, integrations, projects, stacks, type Stack } from "@/lib/db/schema";
-import { resetDeployEngineForTests, waitForDeployment } from "@/lib/deploy/engine";
+import { enqueueDeployment, resetDeployEngineForTests, waitForDeployment } from "@/lib/deploy/engine";
 import { createMockDocker, type MockDockerClient } from "@/lib/docker/mock";
 import { checkoutStackRepo } from "@/lib/git/checkout";
 import { pollGitStacks, pollStack } from "@/lib/git/poller";
 import {
   checkGitStackForUpdates,
   getGitSettings,
+  listGitStacks,
   rotateWebhookSecret,
   updateGitSettings,
 } from "@/lib/git/service";
@@ -231,6 +232,35 @@ describe("pollStack / checkGitStackForUpdates", () => {
     expect(done.status).toBe("success");
     const refreshed = (await db.select().from(stacks).where(eq(stacks.id, stack.id)))[0];
     expect(refreshed.git!.lastCommitSha).not.toBe("0".repeat(40));
+  });
+});
+
+describe("listGitStacks", () => {
+  it("joins stack → project → integration and the latest deployment, without secrets", async () => {
+    const stack = await gitStack();
+    const rows = await listGitStacks(db);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      stackId: stack.id,
+      stackSlug: stack.slug,
+      name: "homelab-stack",
+      projectName: "web",
+      providerKind: "github",
+      providerName: "Demo Git",
+      repo: "demo/homelab-stack",
+      branch: "main",
+      composeFile: "compose.yaml",
+      autoDeploy: true,
+      lastCommitSha: stack.git!.lastCommitSha,
+      latestDeployment: null,
+    });
+    expect(JSON.stringify(rows)).not.toContain("webhookSecretEnc");
+    expect(JSON.stringify(rows)).not.toContain("demo_token");
+
+    const dep = await enqueueDeployment({ stackId: stack.id, trigger: "manual", action: "deploy" }, { db });
+    await waitForDeployment(dep.id);
+    const [withDep] = await listGitStacks(db);
+    expect(withDep.latestDeployment).toMatchObject({ id: dep.id, status: "success", trigger: "manual" });
   });
 });
 

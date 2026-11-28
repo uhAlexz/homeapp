@@ -17,7 +17,7 @@ export const modules: readonly ModuleDefinition[] = [
     name: "Cloudflare",
     description: "Manage DNS records and expose projects through one-click tunnels.",
     icon: "cloud",
-    status: "coming-soon",
+    status: "available",
     adapter: "CloudflareAdapter",
   },
   {
@@ -25,7 +25,7 @@ export const modules: readonly ModuleDefinition[] = [
     name: "Tailscale",
     description: "See your tailnet devices and share projects privately.",
     icon: "network",
-    status: "coming-soon",
+    status: "available",
     adapter: "TailscaleAdapter",
   },
   {
@@ -33,7 +33,7 @@ export const modules: readonly ModuleDefinition[] = [
     name: "Git",
     description: "Deploy from GitHub, Gitea, GitLab or GitBucket repositories.",
     icon: "git-branch",
-    status: "coming-soon",
+    status: "available",
     adapter: "GitProviderAdapter",
   },
   {

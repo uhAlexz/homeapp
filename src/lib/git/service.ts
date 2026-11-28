@@ -1,12 +1,14 @@
 import { randomBytes } from "node:crypto";
-import { eq } from "drizzle-orm";
+import { asc, eq } from "drizzle-orm";
 import { z } from "zod";
 import { writeAudit } from "@/lib/db/audit";
 import { getDb, type Db } from "@/lib/db/client";
-import { stacks, type Stack, type StackGitConfig } from "@/lib/db/schema";
+import { integrations, projects, stacks, type Stack, type StackGitConfig } from "@/lib/db/schema";
 import { enqueueDeployment } from "@/lib/deploy/engine";
+import type { DeploymentBrief } from "@/lib/docker/types";
 import { ServiceError } from "@/lib/errors";
 import { getIntegrationSecret } from "@/lib/integrations/service";
+import { latestDeploymentRows, toDeploymentBrief } from "@/lib/projects/service";
 import { decryptSecret, encryptSecret, secretHint } from "@/lib/secrets";
 import { getStackOr404 } from "@/lib/stacks/service";
 import { getGitProvider, type GitProvider, type GitProviderDeps } from "./providers";
@@ -220,4 +222,68 @@ export async function checkGitStackForUpdates(stackId: string, deps: GitDeps = {
     { db },
   );
   return { checked: true, changed: true, remoteSha: head.sha, remoteMessage: head.message, deploymentId: deployment.id };
+}
+
+// ---------------------------------------------------------------------------
+// Module view: every git-sourced stack across projects
+// ---------------------------------------------------------------------------
+
+export interface GitStackListItem {
+  stackId: string;
+  stackSlug: string;
+  name: string;
+  projectId: string;
+  projectName: string;
+  projectSlug: string;
+  /** Provider kind of the stack's integration; null when the connection was removed. */
+  providerKind: string | null;
+  /** Integration display name ("GitHub (alex)"); null when removed. */
+  providerName: string | null;
+  repo: string;
+  branch: string;
+  composeFile: string;
+  autoDeploy: boolean;
+  pollIntervalMin: number | null;
+  lastCommitSha: string | null;
+  lastCheckedAt: string | null;
+  latestDeployment: DeploymentBrief | null;
+}
+
+/** All stacks with source "git", joined to their project, integration kind/name and latest deployment. */
+export async function listGitStacks(db: Db = getDb()): Promise<GitStackListItem[]> {
+  const [stackRows, projectRows, integrationRows, latestRows] = await Promise.all([
+    db.select().from(stacks).where(eq(stacks.source, "git")).orderBy(asc(stacks.createdAt)),
+    db.select({ id: projects.id, name: projects.name, slug: projects.slug }).from(projects),
+    db.select({ id: integrations.id, kind: integrations.kind, name: integrations.name }).from(integrations),
+    latestDeploymentRows(db),
+  ]);
+  const projectById = new Map(projectRows.map((p) => [p.id, p]));
+  const integrationById = new Map(integrationRows.map((i) => [i.id, i]));
+  const latestByStack = new Map(latestRows.map((d) => [d.stackId, d]));
+  const out: GitStackListItem[] = [];
+  for (const s of stackRows) {
+    const project = projectById.get(s.projectId);
+    if (!project || !s.git) continue;
+    const integration = s.git.integrationId ? integrationById.get(s.git.integrationId) : undefined;
+    const latest = latestByStack.get(s.id);
+    out.push({
+      stackId: s.id,
+      stackSlug: s.slug,
+      name: s.name,
+      projectId: project.id,
+      projectName: project.name,
+      projectSlug: project.slug,
+      providerKind: integration?.kind ?? null,
+      providerName: integration?.name ?? null,
+      repo: s.git.repo,
+      branch: s.git.branch,
+      composeFile: s.git.composeFile,
+      autoDeploy: s.git.autoDeploy,
+      pollIntervalMin: s.git.pollIntervalMin,
+      lastCommitSha: s.git.lastCommitSha,
+      lastCheckedAt: s.git.lastCheckedAt ?? null,
+      latestDeployment: latest ? toDeploymentBrief(latest) : null,
+    });
+  }
+  return out;
 }
