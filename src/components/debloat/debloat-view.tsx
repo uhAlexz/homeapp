@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
-import type { CleanupResponse, CleanupHistoryEntry, HistoryResponse } from "@/app/api/debloat/service";
+import type { CleanupHistoryEntry, HistoryResponse } from "@/app/api/debloat/service";
 import { Check, Close, Loader, Restart, Warning } from "@/components/icons";
 import { GlassSlideToConfirm } from "@/components/liquid-glass";
 import { PageBody, PageHeader } from "@/components/page-header";
@@ -43,6 +43,20 @@ import {
 } from "./copy";
 
 type Selection = Record<DebloatCategory, ReadonlySet<string>>;
+
+/** GET /api/debloat/cleanup/<jobId> response shape. */
+interface CleanupJobView {
+  id: string;
+  status: "running" | "done" | "error";
+  pass: number;
+  doneItems: number;
+  totalItems: number;
+  reclaimedBytes: number;
+  error: string | null;
+  result: CleanupResult | null;
+  plan: DebloatPlan | null;
+  auditId: string | null;
+}
 type Outcome<T> = ApiResult<T>;
 type ConfirmLine = { category: DebloatCategory; label: string; bytes: number };
 
@@ -107,6 +121,7 @@ export function DebloatView({ demoMode }: { demoMode: boolean }) {
   const [confirm, setConfirm] = useState<{ bytes: string; lines: ConfirmLine[] }>({ bytes: "", lines: [] });
   const [cleaning, setCleaning] = useState(false);
   const [cleaningVia, setCleaningVia] = useState<"slider" | "button" | null>(null);
+  const [cleanProgress, setCleanProgress] = useState<{ done: number; total: number } | null>(null);
   const cleaningRef = useRef(false);
   const [lastResult, setLastResult] = useState<CleanupResult | null>(null);
   const [history, setHistory] = useState<CleanupHistoryEntry[] | null>(null);
@@ -221,26 +236,65 @@ export function DebloatView({ demoMode }: { demoMode: boolean }) {
     cleaningRef.current = true;
     setCleaning(true);
     setCleaningVia(via);
-    const outcome = await apiFetch<CleanupResponse>("/api/debloat/cleanup", {
+    setCleanProgress(null);
+    const start = await apiFetch<{ jobId: string }>("/api/debloat/cleanup", {
       method: "POST",
       json: { confirm: true, selection: body },
     });
     // 401: apiFetch is redirecting to /login with its own toast.
-    if (!outcome.ok && outcome.status === 401) return;
-    cleaningRef.current = false;
-    setCleaning(false);
-    setCleaningVia(null);
-    setConfirmOpen(false);
-
-    if (!outcome.ok) {
-      toast.error("Couldn't clean up", { description: outcome.error, duration: ERROR_TOAST_MS });
-      if (outcome.status === 409) rescan();
+    if (!start.ok && start.status === 401) return;
+    if (!start.ok || !start.data) {
+      cleaningRef.current = false;
+      setCleaning(false);
+      setCleaningVia(null);
+      setCleanProgress(null);
+      setConfirmOpen(false);
+      toast.error("Couldn't clean up", {
+        description: start.ok ? "The cleanup job didn't start." : start.error,
+        duration: ERROR_TOAST_MS,
+      });
       return;
     }
 
-    const { result, plan: fresh } = outcome.data;
+    // The cleanup runs server-side in the background (multiple passes — a
+    // removal can orphan new items, which is what "keeps finding more" was).
+    // The dialog stays open showing live progress.
+    let job: CleanupJobView | null = null;
+    for (;;) {
+      await new Promise((r) => setTimeout(r, 900));
+      const poll = await apiFetch<CleanupJobView>(`/api/debloat/cleanup/${start.data.jobId}`);
+      if (!poll.ok && poll.status === 401) return;
+      if (poll.ok && poll.data) {
+        job = poll.data;
+        setCleanProgress({ done: job.doneItems, total: Math.max(job.totalItems, job.doneItems) });
+        if (job.status !== "running") break;
+      }
+    }
+
+    cleaningRef.current = false;
+    setCleaning(false);
+    setCleaningVia(null);
+    setCleanProgress(null);
+    setConfirmOpen(false);
+
+    if (!job || job.status === "error" || !job.result) {
+      toast.error("Couldn't clean up", {
+        description: job?.error ?? "The cleanup job finished without a result.",
+        duration: ERROR_TOAST_MS,
+      });
+      if (job?.plan) applyPlan(job.plan);
+      return;
+    }
+    if (job.result.results.length === 0) {
+      toast.info("Nothing to clean up. The selected items are already gone.");
+      if (job.plan) applyPlan(job.plan);
+      reloadHistory();
+      return;
+    }
+
+    const { result, plan: fresh } = { result: job.result, plan: job.plan };
     setLastResult(result);
-    applyPlan(fresh);
+    if (fresh) applyPlan(fresh);
     const removed = result.results.length - result.failed;
     if (result.failed === 0) {
       toast.success(`Cleaned up ${formatBytes(result.reclaimedBytes)}`);
@@ -442,6 +496,15 @@ export function DebloatView({ demoMode }: { demoMode: boolean }) {
               </li>
             ))}
           </ul>
+
+          {cleaning ? (
+            <p className="flex items-center gap-2 text-xs text-muted-foreground tabular-nums" aria-live="polite">
+              <Loader aria-hidden className="size-3.5 animate-spin" />
+              {cleanProgress
+                ? `Cleaning up ${cleanProgress.done}/${Math.max(cleanProgress.total, 1)} items…`
+                : "Cleaning up…"}
+            </p>
+          ) : null}
 
           <GlassSlideToConfirm
             onConfirm={() => cleanUp("slider")}

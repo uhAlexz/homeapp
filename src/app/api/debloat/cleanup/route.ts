@@ -1,8 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { assertSameOrigin, isAuthError, requireApiUser } from "@/lib/auth/guards";
 import { getDocker } from "@/lib/docker";
-import { dockerErrorResponse } from "../errors";
-import { cleanupBodySchema, runCleanup, type CleanupResponse } from "../service";
+import { cleanupBodySchema, startCleanup } from "../service";
 
 export const dynamic = "force-dynamic";
 
@@ -28,21 +27,10 @@ export async function POST(req: NextRequest) {
   }
 
   const docker = getDocker();
-  try {
-    const outcome = await runCleanup({
-      client: docker,
-      selection: parsed.data.selection,
-      userId: auth.id,
-    });
-    if (!outcome.ok) {
-      return NextResponse.json(
-        { error: "Nothing to clean up. The selected items are already gone.", plan: outcome.plan },
-        { status: 409 },
-      );
-    }
-    const response: CleanupResponse = { result: outcome.result, plan: outcome.plan, auditId: outcome.auditId };
-    return NextResponse.json(response);
-  } catch (err) {
-    return dockerErrorResponse(docker, err);
-  }
+  const job = startCleanup({
+    client: docker,
+    selection: parsed.data.selection,
+    userId: auth.id,
+  });
+  return NextResponse.json({ jobId: job.id }, { status: 202 });
 }
