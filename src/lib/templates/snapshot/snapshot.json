@@ -1,0 +1,787 @@
+{
+ "fetchedAt": "2026-11-28T02:20:45.095Z",
+ "meta": [
+  {
+   "id": "jellyfin",
+   "name": "jellyfin",
+   "version": "v10.9.7",
+   "description": "Jellyfin is a Free Software Media System that puts you in control of managing and streaming your media. Self-host it on your own server with Dokploy, which deploys Jellyfin as a Docker Compose service in a few clicks.",
+   "logo": "jellyfin.svg",
+   "links": {
+    "github": "https://github.com/jellyfin/jellyfin",
+    "website": "https://jellyfin.org/",
+    "docs": "https://jellyfin.org/docs/"
+   },
+   "tags": [
+    "media-system"
+   ],
+   "seoTitle": "Jellyfin Docker Compose Setup",
+   "seoDescription": "Free media server for movies, TV, and music. Deploy Jellyfin with Docker Compose on Dokploy in minutes – free, open source, self-hosted.",
+   "newConfig": true
+  },
+  {
+   "id": "immich",
+   "name": "Immich",
+   "version": "v3.0.2",
+   "description": "Immich is a photo and video backup app and an alternative to Google Photos. Self-host it on your own server with Dokploy, which deploys Immich as a Docker Compose service in a few clicks.",
+   "logo": "immich.svg",
+   "links": {
+    "github": "https://github.com/immich-app/immich",
+    "website": "https://immich.app/",
+    "docs": "https://immich.app/docs/overview/introduction"
+   },
+   "tags": [
+    "photos",
+    "videos",
+    "backup",
+    "media"
+   ],
+   "seoTitle": "Immich Docker Compose Setup",
+   "seoDescription": "Photo and video backup solution – a self-hosted alternative to Google Photos. Deploy with Docker Compose on Dokploy in minutes.",
+   "newConfig": true
+  },
+  {
+   "id": "vaultwarden",
+   "name": "Vaultwarden",
+   "version": "1.36.0",
+   "description": "Vaultwarden is a lightweight password manager that works with Bitwarden apps. Self-host it on your own server with Dokploy, which deploys Vaultwarden as a Docker Compose service in a few clicks.",
+   "logo": "vaultwarden.svg",
+   "links": {
+    "github": "https://github.com/dani-garcia/vaultwarden",
+    "website": "",
+    "docs": "https://github.com/dani-garcia/vaultwarden/wiki"
+   },
+   "tags": [
+    "open-source"
+   ],
+   "seoTitle": "Vaultwarden Docker Compose Setup",
+   "seoDescription": "Lightweight Bitwarden-compatible password manager. Deploy Vaultwarden with Docker Compose on Dokploy in minutes – free, open source, self-hosted.",
+   "newConfig": true
+  },
+  {
+   "id": "uptime-kuma",
+   "name": "Uptime Kuma",
+   "version": "2.5.8",
+   "description": "Uptime Kuma is an open-source monitoring tool that tracks the uptime of your websites and services. Self-host it on your own server with Dokploy, which deploys Uptime Kuma as a Docker Compose service in a few clicks.",
+   "logo": "uptime-kuma.png",
+   "links": {
+    "github": "https://github.com/louislam/uptime-kuma",
+    "website": "https://uptime.kuma.pet/",
+    "docs": "https://github.com/louislam/uptime-kuma/wiki"
+   },
+   "tags": [
+    "monitoring"
+   ],
+   "seoTitle": "Uptime Kuma Docker Compose Setup",
+   "seoDescription": "Uptime and website monitoring tool. Deploy Uptime Kuma with Docker Compose on Dokploy in minutes – free, open source, self-hosted.",
+   "newConfig": true
+  },
+  {
+   "id": "nextcloud-aio",
+   "name": "Nextcloud",
+   "version": "33.0.6",
+   "description": "Nextcloud is a self-hosted file storage and sync platform with powerful collaboration capabilities. It integrates Files, Talk, Groupware, Office, Assistant, and more into a single platform. Self-host it on your own server with Dokploy, which deploys Nextcloud as a Docker Compose service in a few clicks.",
+   "logo": "nextcloud.png",
+   "links": {
+    "github": "https://github.com/nextcloud/docker",
+    "website": "https://nextcloud.com/",
+    "docs": "https://docs.nextcloud.com/"
+   },
+   "tags": [
+    "file-manager",
+    "sync"
+   ],
+   "seoTitle": "Nextcloud Docker Compose Setup",
+   "seoDescription": "File storage, sync, and collaboration platform. Deploy Nextcloud with Docker Compose on Dokploy in minutes – free, open source, self-hosted.",
+   "newConfig": true
+  },
+  {
+   "id": "gitea-sqlite",
+   "name": "Gitea (SQLite)",
+   "version": "1.24.4",
+   "description": "Self-hosted Git service using SQLite for a simple one-container setup.",
+   "logo": "gitea.png",
+   "links": {
+    "github": "https://github.com/go-gitea/gitea",
+    "website": "https://gitea.io/",
+    "docs": "https://docs.gitea.com/"
+   },
+   "tags": [
+    "git",
+    "scm",
+    "developer-tools",
+    "self-hosted"
+   ]
+  },
+  {
+   "id": "n8n",
+   "name": "n8n",
+   "version": "1.104.0",
+   "description": "n8n is an open-source, low-code platform for automating workflows and integrations. Self-host it on your own server with Dokploy, which deploys n8n as a Docker Compose service in minutes.",
+   "logo": "n8n.png",
+   "links": {
+    "github": "https://github.com/n8n-io/n8n",
+    "website": "https://n8n.io/",
+    "docs": "https://docs.n8n.io/"
+   },
+   "tags": [
+    "automation"
+   ],
+   "seoTitle": "n8n: Self-Hosted & Docker Compose",
+   "seoDescription": "Workflow automation and integration tool. Self-host n8n via Docker Compose on Dokploy in minutes – no manual setup needed.",
+   "newConfig": true
+  },
+  {
+   "id": "adguardhome",
+   "name": "AdGuard Home",
+   "version": "latest",
+   "description": "AdGuard Home is a network-wide ad and tracker blocker. Self-host it on your own server with Dokploy, which deploys AdGuard Home as a Docker Compose service in a few clicks.",
+   "logo": "logo.svg",
+   "links": {
+    "github": "https://github.com/AdguardTeam/AdGuardHome",
+    "website": "https://adguard.com",
+    "docs": "https://github.com/AdguardTeam/AdGuardHome/wiki"
+   },
+   "tags": [
+    "privacy",
+    "security",
+    "dns",
+    "ad-blocking"
+   ],
+   "seoTitle": "AdGuard Home Docker Compose Setup",
+   "seoDescription": "Network-wide ad and tracker blocker. Deploy AdGuard Home with Docker Compose on Dokploy in minutes – free, open source, self-hosted.",
+   "newConfig": true
+  },
+  {
+   "id": "homepage",
+   "name": "Homepage",
+   "version": "1.13.1",
+   "description": "Homepage is a customizable dashboard and start page for your apps and services. Self-host it on your own server with Dokploy, which deploys Homepage as a Docker Compose service in a few clicks.",
+   "logo": "homepage.png",
+   "links": {
+    "github": "https://github.com/gethomepage/homepage",
+    "website": "https://gethomepage.dev/",
+    "docs": "https://gethomepage.dev/installation/"
+   },
+   "tags": [
+    "dashboard",
+    "startpage",
+    "self-hosted",
+    "productivity"
+   ],
+   "seoTitle": "Self-Host Homepage in minutes",
+   "seoDescription": "Customizable startpage for self-hosted apps. Self-host Homepage on Dokploy in minutes – no manual setup needed."
+  },
+  {
+   "id": "grafana",
+   "name": "Grafana",
+   "version": "12.4",
+   "description": "Grafana is an open-source dashboard tool for monitoring and visualizing data. Self-host it on your own server with Dokploy, which deploys Grafana as a Docker Compose service in a few clicks.",
+   "logo": "grafana.svg",
+   "links": {
+    "github": "https://github.com/grafana/grafana",
+    "website": "https://grafana.com/",
+    "docs": "https://grafana.com/docs/"
+   },
+   "tags": [
+    "monitoring"
+   ],
+   "seoTitle": "Grafana Docker Compose Setup",
+   "seoDescription": "Dashboards for monitoring and data visualization. Deploy Grafana with Docker Compose on Dokploy in minutes – free, open source, self-hosted.",
+   "newConfig": true
+  },
+  {
+   "id": "plausible",
+   "name": "Plausible",
+   "version": "v3.2.1",
+   "description": "Plausible is an open-source, lightweight, and privacy-friendly web analytics tool. Self-host it on your own server with Dokploy, which deploys Plausible as a Docker Compose service in a few clicks.",
+   "logo": "logo.svg",
+   "links": {
+    "github": "https://github.com/plausible/plausible",
+    "website": "https://plausible.io/",
+    "docs": "https://plausible.io/docs"
+   },
+   "tags": [
+    "analytics"
+   ],
+   "seoTitle": "Self-Host Plausible in minutes",
+   "seoDescription": "Privacy-friendly web analytics. Self-host Plausible on Dokploy in minutes – no manual setup needed."
+  },
+  {
+   "id": "paperless-ngx",
+   "name": "Paperless-ngx",
+   "version": "2.20.15",
+   "description": "Paperless-ngx is a document management system that turns scanned paperwork into a searchable archive. Self-host it on your own server with Dokploy, which deploys Paperless-ngx as a Docker Compose service in a few clicks.",
+   "logo": "paperless-ngx.svg",
+   "links": {
+    "github": "https://github.com/paperless-ngx/paperless-ngx",
+    "website": "https://paperless-ngx.com/",
+    "docs": "https://docs.paperless-ngx.com/"
+   },
+   "tags": [
+    "documents",
+    "ocr",
+    "productivity",
+    "self-hosted"
+   ],
+   "seoTitle": "Paperless-ngx Docker Compose Setup",
+   "seoDescription": "Document scanning and archiving system. Deploy Paperless-ngx with Docker Compose on Dokploy in minutes – free, open source, self-hosted.",
+   "newConfig": true
+  }
+ ],
+ "blueprints": {
+  "jellyfin": {
+   "compose": "services:\n  jellyfin:\n    image: jellyfin/jellyfin:10\n    volumes:\n      - config:/config\n      - cache:/cache\n      - media:/media\n    restart: \"unless-stopped\"\n    # Optional - alternative address used for autodiscovery\n    environment:\n      - JELLYFIN_PublishedServerUrl=http://${JELLYFIN_HOST}\n    # Optional - may be necessary for docker healthcheck to pass if running in host network mode\n    extra_hosts:\n      - \"host.docker.internal:host-gateway\"\nvolumes:\n  config:\n  cache:\n  media:\n",
+   "template": "[variables]\nmain_domain = \"${domain}\"\n\n[config]\nmounts = []\n\n[[config.domains]]\nserviceName = \"jellyfin\"\nport = 8_096\nhost = \"${main_domain}\"\n\n[config.env]\nJELLYFIN_HOST = \"${main_domain}\"\n"
+  },
+  "immich": {
+   "compose": "services:\n  immich-server:\n    image: ghcr.io/immich-app/immich-server:v3.0.2\n\n    volumes:\n      - immich-library:/data\n      - /etc/localtime:/etc/localtime:ro\n    depends_on:\n      immich-redis:\n        condition: service_healthy\n      immich-database:\n        condition: service_healthy\n    environment:\n      # Database Configuration\n      DB_HOSTNAME: ${DB_HOSTNAME}\n      DB_PORT: ${DB_PORT}\n      DB_USERNAME: ${DB_USERNAME}\n      DB_PASSWORD: ${DB_PASSWORD}\n      DB_DATABASE_NAME: ${DB_DATABASE_NAME}\n      # Redis Configuration\n      REDIS_HOSTNAME: ${REDIS_HOSTNAME}\n      REDIS_PORT: ${REDIS_PORT}\n      REDIS_DBINDEX: ${REDIS_DBINDEX}\n      # Server Configuration\n      TZ: ${TZ}\n    restart: unless-stopped\n    healthcheck:\n      disable: false\n\n  immich-machine-learning:\n    image: ghcr.io/immich-app/immich-machine-learning:v3.0.2\n\n    volumes:\n      - immich-model-cache:/cache\n    restart: unless-stopped\n    healthcheck:\n      disable: false\n\n  immich-redis:\n    image: valkey/valkey:9\n\n    volumes:\n      - immich-redis-data:/data\n    healthcheck:\n      test: redis-cli ping || exit 1\n      interval: 10s\n      timeout: 5s\n      retries: 5\n    restart: unless-stopped\n\n  immich-database:\n    image: ghcr.io/immich-app/postgres:14-vectorchord0.4.3-pgvectors0.2.0\n\n    volumes:\n      - immich-postgres:/var/lib/postgresql/data\n    environment:\n      POSTGRES_PASSWORD: ${DB_PASSWORD}\n      POSTGRES_USER: ${DB_USERNAME}\n      POSTGRES_DB: ${DB_DATABASE_NAME}\n      POSTGRES_INITDB_ARGS: '--data-checksums'\n    shm_size: 128mb\n    healthcheck:\n      test: pg_isready -U ${DB_USERNAME} -d ${DB_DATABASE_NAME} || exit 1\n      interval: 10s\n      timeout: 5s\n      retries: 5\n    restart: unless-stopped\n\nvolumes:\n  immich-model-cache:\n  immich-postgres:\n  immich-library:\n  immich-redis-data:\n",
+   "template": "[variables]\nmain_domain = \"${domain}\"\ndb_password = \"${password}\"\ndb_user = \"immich\"\n\n[config]\nenv = [\n  \"DB_HOSTNAME=immich-database\",\n  \"DB_PORT=5432\",\n  \"DB_USERNAME=${db_user}\",\n  \"DB_PASSWORD=${db_password}\",\n  \"DB_DATABASE_NAME=immich\",\n  \"REDIS_HOSTNAME=immich-redis\",\n  \"REDIS_PORT=6379\",\n  \"REDIS_DBINDEX=0\",\n  \"TZ=UTC\",\n]\nmounts = []\n\n[[config.domains]]\nserviceName = \"immich-server\"\nport = 2_283\nhost = \"${main_domain}\"\n"
+  },
+  "vaultwarden": {
+   "compose": "# the webserver can take a while to start up, so don't be alarmed if it takes a few minutes to get a response\nservices:\n  vaultwarden:\n    image: vaultwarden/server:1.36.0\n    restart: always\n    environment:\n      DOMAIN: ${DOMAIN}\n      SIGNUPS_ALLOWED: ${SIGNUPS_ALLOWED}\n    volumes:\n      - vaultwarden:/data\n    expose:\n      - 80\n\nvolumes:\n  vaultwarden:\n",
+   "template": "[variables]\nmain_domain = \"${domain}\"\n\n[config]\nmounts = []\n\n[[config.domains]]\nserviceName = \"vaultwarden\"\nport = 80\nhost = \"${main_domain}\"\n\n[config.env]\nSIGNUPS_ALLOWED = \"true\"\nDOMAIN = \"https://${main_domain}\"\n"
+  },
+  "uptime-kuma": {
+   "compose": "services:\n  uptime-kuma:\n    image: louislam/uptime-kuma:2.5.8\n    restart: always\n    volumes:\n      - uptime-kuma-data:/app/data\n      - /var/run/docker.sock:/var/run/docker.sock\n\nvolumes:\n  uptime-kuma-data:\n",
+   "template": "[variables]\nmain_domain = \"${domain}\"\n\n[config]\nenv = {}\nmounts = []\n\n[[config.domains]]\nserviceName = \"uptime-kuma\"\nport = 3_001\nhost = \"${main_domain}\"\n"
+  },
+  "nextcloud-aio": {
+   "compose": "services:\n  nextcloud:\n    image: nextcloud:33.0.6\n    restart: always\n    volumes:\n      - nextcloud_data:/var/www/html\n      - ../files/fix-nextcloud.sh:/usr/local/bin/fix-nextcloud.sh:ro\n    environment:\n      - MYSQL_HOST=nextcloud_db\n      - MYSQL_DATABASE=nextcloud\n      - MYSQL_USER=nextcloud\n      - MYSQL_PASSWORD=${MYSQL_PASSWORD}\n    depends_on:\n      - nextcloud_db\n      - nextcloud_redis\n\n  nextcloud_cron:\n    image: nextcloud:33.0.6\n    restart: always\n    volumes:\n      - nextcloud_data:/var/www/html\n    environment:\n      - MYSQL_HOST=nextcloud_db\n      - MYSQL_DATABASE=nextcloud\n      - MYSQL_USER=nextcloud\n      - MYSQL_PASSWORD=${MYSQL_PASSWORD}\n    entrypoint: /cron.sh\n    depends_on:\n      - nextcloud_db\n      - nextcloud_redis\n\n  nextcloud_db:\n    image: mariadb:10.11\n    restart: always\n    volumes:\n      - nextcloud_db_data:/var/lib/mysql\n    environment:\n      - MYSQL_ROOT_PASSWORD=${MYSQL_ROOT_PASSWORD}\n      - MYSQL_DATABASE=nextcloud\n      - MYSQL_USER=nextcloud\n      - MYSQL_PASSWORD=${MYSQL_PASSWORD}\n\n  nextcloud_redis:\n    image: redis:alpine\n    restart: always\n\nvolumes:\n  nextcloud_data:\n  nextcloud_db_data:\n",
+   "template": "[variables]\n  domain_name = \"${domain}\"\n  db_password = \"${password:32}\"\n  db_root_password = \"${password:32}\"\n  region = \"DE\"\n\n[config]\n  env = [\n    \"MYSQL_PASSWORD=${db_password}\",\n    \"MYSQL_ROOT_PASSWORD=${db_root_password}\",\n    \"DEFAULT_PHONE_REGION=${region}\",\n    \"NEXTCLOUD_DOMAIN=${domain_name}\",\n    \"OVERWRITEPROTOCOL=https\",\n    \"TRUSTED_PROXIES=10.0.0.0/8 172.16.0.0/12\",\n    \"REDIS_HOST=nextcloud_redis\",\n    \"MYSQL_DATABASE=nextcloud\",\n    \"MYSQL_USER=nextcloud\"\n  ]\n\n  [[config.domains]]\n    serviceName = \"nextcloud\"\n    port = 80\n    host = \"${domain_name}\"\n\n  [[config.mounts]]\n    filePath = \"fix-nextcloud.sh\"\n    content = \"\"\"#!/bin/sh\n#\n# Nextcloud Optimization Script\n# ==============================\n# This script applies production-ready optimizations to Nextcloud.\n#\n# MANUAL EXECUTION REQUIRED\n# -------------------------\n# After Nextcloud completes its initial setup (create admin account, etc.),\n# run this script manually:\n#\n# Option 1 (From Dokploy UI):\n#   1. Go to your Nextcloud service in Dokploy\n#   2. Open the Terminal tab\n#   3. Run: su -s /bin/sh www-data -c \"/bin/sh /usr/local/bin/fix-nextcloud.sh\"\n#\n# Option 2 (From command line):\n#   docker exec -u www-data <container-name> /bin/sh /usr/local/bin/fix-nextcloud.sh\n#\n# Optimizations include:\n# - Trusted proxy configuration for reverse proxy support\n# - HTTPS protocol override\n# - Regional settings (phone region, maintenance window)\n# - Performance optimizations (database repair, missing indices)\n# - Redis caching configuration (APCu, distributed, locking)\n#\n# The script is idempotent - it creates a marker file to prevent re-running.\n# To re-run manually: delete /var/www/html/data/.nextcloud-optimized and restart container\n#\n\nMARKER_FILE=\"/var/www/html/data/.nextcloud-optimized\"\nOCC=\"php /var/www/html/occ\"\n\n# Check if already run\nif [ -f \"$MARKER_FILE\" ]; then\n  echo \"Optimizations already applied (marker file exists).\"\n  exit 0\nfi\n\necho \"==========================================\"\necho \"  Nextcloud Optimization Script\"\necho \"==========================================\"\necho \"\"\n\n# Check if running as www-data\nCURRENT_USER=$(whoami)\nif [ \"$CURRENT_USER\" = \"www-data\" ]; then\n  RUN_AS_WWWDATA=\"\"\nelse\n  RUN_AS_WWWDATA=\"su -s /bin/sh www-data -c\"\nfi\n\n# Function to run occ command with error handling\nrun_occ() {\n  description=\"$1\"\n  shift\n  printf \"  - %s... \" \"$description\"\n  if [ -z \"$RUN_AS_WWWDATA\" ]; then\n    # Already running as www-data\n    if $OCC \"$@\" >/dev/null 2>&1; then\n      echo \"✓\"\n      return 0\n    else\n      echo \"✗ (failed, but continuing)\"\n      return 1\n    fi\n  else\n    # Need to switch to www-data\n    if $RUN_AS_WWWDATA \"$OCC $*\" >/dev/null 2>&1; then\n      echo \"✓\"\n      return 0\n    else\n      echo \"✗ (failed, but continuing)\"\n      return 1\n    fi\n  fi\n}\n\n# Test database connectivity\necho \"[1/5] Testing database connectivity...\"\nif [ -z \"$RUN_AS_WWWDATA\" ]; then\n  if $OCC status >/dev/null 2>&1; then\n    echo \"  ✓ Database is accessible\"\n  else\n    echo \"  ✗ Database not accessible\"\n    exit 1\n  fi\nelse\n  if $RUN_AS_WWWDATA \"$OCC status\" >/dev/null 2>&1; then\n    echo \"  ✓ Database is accessible\"\n  else\n    echo \"  ✗ Database not accessible\"\n    exit 1\n  fi\nfi\n\n# Configure trusted proxies\necho \"[2/5] Configuring trusted proxies...\"\nrun_occ \"Set trusted proxy 10.0.0.0/8\" config:system:set trusted_proxies 0 --value='10.0.0.0/8'\nrun_occ \"Set trusted proxy 172.16.0.0/12\" config:system:set trusted_proxies 1 --value='172.16.0.0/12'\nrun_occ \"Set trusted proxy 192.168.0.0/16\" config:system:set trusted_proxies 2 --value='192.168.0.0/16'\nrun_occ \"Set HTTPS protocol override\" config:system:set overwriteprotocol --value='https'\n\n# Configure regional settings\necho \"[3/5] Configuring regional settings...\"\nrun_occ \"Set phone region to DE\" config:system:set default_phone_region --value='DE'\nrun_occ \"Set maintenance window start\" config:system:set maintenance_window_start --value=1 --type=integer\n\n# Run performance optimizations\necho \"[4/5] Running performance optimizations...\"\necho \"  - Running maintenance repair (this may take a while)...\"\nif [ -z \"$RUN_AS_WWWDATA\" ]; then\n  if $OCC maintenance:repair --include-expensive 2>&1 | grep -q \"No repair steps available\"; then\n    echo \"    ✓ No repairs needed\"\n  else\n    echo \"    ✓ Repair completed\"\n  fi\nelse\n  if $RUN_AS_WWWDATA \"$OCC maintenance:repair --include-expensive\" 2>&1 | grep -q \"No repair steps available\"; then\n    echo \"    ✓ No repairs needed\"\n  else\n    echo \"    ✓ Repair completed\"\n  fi\nfi\nrun_occ \"Add missing database indices\" db:add-missing-indices\n\n# Configure Redis caching\necho \"[5/5] Configuring Redis caching...\"\nrun_occ \"Set APCu for local cache\" config:system:set memcache.local --value='\\\\OC\\\\Memcache\\\\APCu'\nrun_occ \"Set Redis for distributed cache\" config:system:set memcache.distributed --value='\\\\OC\\\\Memcache\\\\Redis'\nrun_occ \"Set Redis for locking\" config:system:set memcache.locking --value='\\\\OC\\\\Memcache\\\\Redis'\nrun_occ \"Set Redis host\" config:system:set redis host --value='nextcloud_redis'\nrun_occ \"Set Redis port\" config:system:set redis port --value=6379 --type=integer\n\n# Create marker file\ntouch \"$MARKER_FILE\"\n\necho \"\"\necho \"==========================================\"\necho \"  Optimization Complete!\"\necho \"==========================================\"\necho \"All optimizations have been applied.\"\necho \"Marker file created at: $MARKER_FILE\"\necho \"\"\n\"\"\""
+  },
+  "gitea-sqlite": {
+   "compose": "services:\n  gitea:\n    image: docker.gitea.com/gitea:1.24.4\n    restart: unless-stopped\n    environment:\n      - USER_UID=1000\n      - USER_GID=1000\n      # SQLite (default) lives at /data/gitea\n      # Example optional overrides (set in template.toml env or UI):\n      # - GITEA__mailer__ENABLED=true\n    volumes:\n      - gitea-data:/data\n    expose:\n      - \"3000\" # Web UI\n      - \"22\" # SSH (internal only)\n    healthcheck:\n      test: [\"CMD\", \"wget\", \"-q\", \"--spider\", \"http://localhost:3000/\"]\n      interval: 15s\n      timeout: 5s\n      retries: 10\n\nvolumes:\n  gitea-data: {}\n",
+   "template": "[variables]\nmain_domain = \"${domain}\"\n\n[config]\nmounts = []\n[[config.domains]]\nserviceName = \"gitea\"\nport = 3000\nhost = \"${main_domain}\"\n\n[config.env]\nUSER_UID = \"1000\"\nUSER_GID = \"1000\"\n\n# Optional: enable SMTP (or set later in UI)\n# GITEA__mailer__ENABLED = \"true\"\n# GITEA__mailer__FROM = \"gitea@${username}.example.com\"\n# GITEA__mailer__PROTOCOL = \"smtps\"\n# GITEA__mailer__SMTP_ADDR = \"smtp.example.com\"\n# GITEA__mailer__SMTP_PORT = \"465\"\n# GITEA__mailer__USER = \"apikey\"\n# GITEA__mailer__PASSWD = \"${password:32}\"\n"
+  },
+  "n8n": {
+   "compose": "services:\n  n8n:\n    image: docker.n8n.io/n8nio/n8n:1.104.0\n    restart: always\n    environment:\n      - N8N_HOST=${N8N_HOST}\n      - N8N_PORT=${N8N_PORT}\n      - N8N_PROTOCOL=http\n      - NODE_ENV=production\n      - WEBHOOK_URL=https://${N8N_HOST}/\n      - GENERIC_TIMEZONE=${GENERIC_TIMEZONE}\n      - N8N_SECURE_COOKIE=false\n    volumes:\n      - n8n_data:/home/node/.n8n\n\nvolumes:\n  n8n_data:\n",
+   "template": "[variables]\nmain_domain = \"${domain}\"\n\n[config]\nmounts = []\n\n[[config.domains]]\nserviceName = \"n8n\"\nport = 5_678\nhost = \"${main_domain}\"\n\n[config.env]\nN8N_HOST = \"${main_domain}\"\nN8N_PORT = \"5678\"\nGENERIC_TIMEZONE = \"Europe/Berlin\"\n"
+  },
+  "adguardhome": {
+   "compose": "# dokploy: allow-host-ports — DNS (53/tcp+udp), DHCP (67/68) and DNS-over-TLS/QUIC (853) are not HTTP protocols; clients must reach them directly on the host, Traefik cannot route them.\nservices:\n  adguardhome:\n    image: adguard/adguardhome:latest\n    restart: unless-stopped\n    ports:\n      - \"53:53/tcp\" # DNS\n      - \"53:53/udp\" # DNS\n      - \"67:67/udp\" # DHCP Server\n      - \"68:68/tcp\" # DHCP Client\n      - \"853:853/tcp\" # DNS over TLS, DNS-over-QUIC\n      - \"853:853/udp\" # DNS over TLS, DNS-over-QUIC\n    expose:\n      - 6060 # HTTP (pprof) — debug endpoint, no need to publish it on the host\n    volumes:\n      - adguardhome-work:/opt/adguardhome/work\n      - adguardhome-conf:/opt/adguardhome/conf\n\nvolumes:\n  adguardhome-work: {}\n  adguardhome-conf: {}\n",
+   "template": "[variables]\nmain_domain = \"${domain}\"\n\n[config]\nenv = []\nmounts = []\n\n[[config.domains]]\nserviceName = \"adguardhome\"\nport = 3000\nhost = \"${main_domain}\"\n\n"
+  },
+  "homepage": {
+   "compose": "services:\n  homepage:\n    image: ghcr.io/gethomepage/homepage:v1.13.1\n    restart: unless-stopped\n    expose:\n      - 3000\n    volumes:\n      - ../files/homepage-config:/app/config\n",
+   "template": "[variables]\nmain_domain = \"${domain}\"\n\n[config]\n[[config.domains]]\nserviceName = \"homepage\"\nport = 3000\nhost = \"${main_domain}\"\n\n[config.env]\nHOMEPAGE_ALLOWED_HOSTS = \"${main_domain}\"\nPUID = \"1000\"\nPGID = \"1000\"\n"
+  },
+  "grafana": {
+   "compose": "services:\n  grafana:\n    image: grafana/grafana-enterprise:12.4\n    restart: unless-stopped\n    volumes:\n      - grafana-storage:/var/lib/grafana\nvolumes:\n  grafana-storage: {}\n",
+   "template": "[variables]\nmain_domain = \"${domain}\"\n\n[config]\nenv = []\nmounts = []\n\n[[config.domains]]\nserviceName = \"grafana\"\nport = 3_000\nhost = \"${main_domain}\"\n"
+  },
+  "plausible": {
+   "compose": "services:\n  plausible_db:\n    image: postgres:16-alpine\n    restart: always\n\n    volumes:\n      - db-data:/var/lib/postgresql/data\n    environment:\n      - POSTGRES_PASSWORD=postgres\n\n  plausible_events_db:\n    image: clickhouse/clickhouse-server:24.12-alpine\n    restart: always\n\n    volumes:\n      - event-data:/var/lib/clickhouse\n      - event-logs:/var/log/clickhouse-server\n      - ../files/clickhouse/clickhouse-config.xml:/etc/clickhouse-server/config.d/logging.xml:ro\n      - ../files/clickhouse/clickhouse-user-config.xml:/etc/clickhouse-server/users.d/logging.xml:ro\n    ulimits:\n      nofile:\n        soft: 262144\n        hard: 262144\n    environment:\n      # Required since ClickHouse 24.11+ images: skip the default-user setup so\n      # Plausible can connect as \"default\" without a password (matches the\n      # official CE v3 compose.yml).\n      - CLICKHOUSE_SKIP_USER_SETUP=1\n\n  plausible:\n    image: ghcr.io/plausible/community-edition:v3.2.1\n    restart: always\n    command: sh -c \"sleep 10 && /entrypoint.sh db createdb && /entrypoint.sh db migrate && /entrypoint.sh run\"\n    depends_on:\n      - plausible_db\n      - plausible_events_db\n    volumes:\n      - plausible-data:/var/lib/plausible\n    environment:\n      - TMPDIR=/var/lib/plausible/tmp\n    env_file:\n      - .env\n\nvolumes:\n  db-data:\n    driver: local\n  plausible-data:\n    driver: local\n  event-data:\n    driver: local\n  event-logs:\n    driver: local\n",
+   "template": "[variables]\nmain_domain = \"${domain}\"\nsecret_base = \"${base64:64}\"\ntotp_key = \"${base64:32}\"\n\n[[config.domains]]\nserviceName = \"plausible\"\nport = 8_000\nhost = \"${main_domain}\"\n\n[config.env]\nBASE_URL = \"http://${main_domain}\"\nSECRET_KEY_BASE = \"${secret_base}\"\nTOTP_VAULT_KEY = \"${totp_key}\"\n\n[[config.mounts]]\nfilePath = \"/clickhouse/clickhouse-config.xml\"\ncontent = \"\"\"\n<clickhouse>\n  <logger>\n    <level>warning</level>\n    <console>true</console>\n  </logger>\n\n  <!-- Stop all the unnecessary logging -->\n  <query_thread_log remove=\"remove\"/>\n  <query_log remove=\"remove\"/>\n  <text_log remove=\"remove\"/>\n  <trace_log remove=\"remove\"/>\n  <metric_log remove=\"remove\"/>\n  <asynchronous_metric_log remove=\"remove\"/>\n  <session_log remove=\"remove\"/>\n  <part_log remove=\"remove\"/>\n</clickhouse>\n\"\"\"\n\n[[config.mounts]]\nfilePath = \"/clickhouse/clickhouse-user-config.xml\"\ncontent = \"\"\"\n<clickhouse>\n  <profiles>\n    <default>\n      <log_queries>0</log_queries>\n      <log_query_threads>0</log_query_threads>\n    </default>\n  </profiles>\n</clickhouse>\n\"\"\"\n"
+  },
+  "paperless-ngx": {
+   "compose": "services:\n  paperless-ngx:\n    image: ghcr.io/paperless-ngx/paperless-ngx:2.20.15\n    restart: unless-stopped\n    depends_on:\n      paperless-ngx-db:\n        condition: service_healthy\n      paperless-ngx-broker:\n        condition: service_healthy\n    expose:\n      - 8000\n    environment:\n      PAPERLESS_REDIS: redis://paperless-ngx-broker:6379\n      PAPERLESS_DBHOST: paperless-ngx-db\n      PAPERLESS_DBNAME: paperless\n      PAPERLESS_DBUSER: paperless\n      PAPERLESS_DBPASS: ${POSTGRES_PASSWORD}\n      PAPERLESS_SECRET_KEY: ${PAPERLESS_SECRET_KEY}\n      PAPERLESS_URL: ${PAPERLESS_URL}\n      PAPERLESS_TIME_ZONE: ${PAPERLESS_TIME_ZONE}\n      PAPERLESS_OCR_LANGUAGE: ${PAPERLESS_OCR_LANGUAGE}\n    volumes:\n      - paperless-data:/usr/src/paperless/data\n      - paperless-media:/usr/src/paperless/media\n      - paperless-export:/usr/src/paperless/export\n      - paperless-consume:/usr/src/paperless/consume\n\n  paperless-ngx-db:\n    image: postgres:18-alpine\n    restart: unless-stopped\n    environment:\n      POSTGRES_DB: paperless\n      POSTGRES_USER: paperless\n      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}\n    volumes:\n      - paperless-db:/var/lib/postgresql\n    healthcheck:\n      test: [\"CMD-SHELL\", \"pg_isready -U paperless -d paperless\"]\n      interval: 10s\n      timeout: 5s\n      retries: 5\n\n  paperless-ngx-broker:\n    image: redis:8-alpine\n    restart: unless-stopped\n    volumes:\n      - paperless-redis:/data\n    healthcheck:\n      test: [\"CMD\", \"redis-cli\", \"ping\"]\n      interval: 10s\n      timeout: 5s\n      retries: 5\n\nvolumes:\n  paperless-data: {}\n  paperless-media: {}\n  paperless-export: {}\n  paperless-consume: {}\n  paperless-db: {}\n  paperless-redis: {}\n",
+   "template": "[variables]\nmain_domain = \"${domain}\"\npostgres_password = \"${password:32}\"\npaperless_secret_key = \"${password:64}\"\npaperless_url = \"http://${main_domain}\"\npaperless_timezone = \"UTC\"\npaperless_ocr_language = \"eng\"\n\n[config]\n[[config.domains]]\nserviceName = \"paperless-ngx\"\nport = 8000\nhost = \"${main_domain}\"\n\n[config.env]\nPOSTGRES_PASSWORD = \"${postgres_password}\"\nPAPERLESS_SECRET_KEY = \"${paperless_secret_key}\"\nPAPERLESS_URL = \"${paperless_url}\"\nPAPERLESS_TIME_ZONE = \"${paperless_timezone}\"\nPAPERLESS_OCR_LANGUAGE = \"${paperless_ocr_language}\"\n"
+  }
+ },
+ "selfhst": {
+  "software": [
+   [
+    "104",
+    "Jellyfin",
+    "jellyfin",
+    "jellyfin.org",
+    "github.com/jellyfin/jellyfin",
+    "Volunteer-built media solution",
+    "GitHub",
+    "10",
+    "2",
+    "Icons",
+    "",
+    "",
+    "",
+    "56983",
+    "5456",
+    "2026-09-10",
+    "G",
+    [
+     26,
+     54,
+     55
+    ],
+    [
+     66,
+     29,
+     28
+    ],
+    "997",
+    "152",
+    "1097",
+    "338",
+    ""
+   ],
+   [
+    "100",
+    "Immich",
+    "immich",
+    "immich.app",
+    "github.com/immich-app/immich",
+    "Self-hosted photos and videos",
+    "GitHub",
+    "0",
+    "39",
+    "Icons",
+    "",
+    "",
+    "",
+    "113874",
+    "6886",
+    "2026-09-11",
+    "G",
+    [
+     34
+    ],
+    [
+     26,
+     5
+    ],
+    "1116",
+    "87",
+    "829",
+    "606",
+    ""
+   ],
+   [
+    "271",
+    "Vaultwarden",
+    "vaultwarden",
+    "github.com/dani-garcia/vaultwarden",
+    "github.com/dani-garcia/vaultwarden",
+    "Unofficial Bitwarden-compatible server",
+    "GitHub",
+    "0",
+    "32",
+    "Icons",
+    "",
+    "Light",
+    "",
+    "67193",
+    "3195",
+    "2026-09-09",
+    "G",
+    [
+     100,
+     32
+    ],
+    [
+     16,
+     15,
+     60
+    ],
+    "912",
+    "110",
+    "1142",
+    "293",
+    ""
+   ],
+   [
+    "270",
+    "Uptime-Kuma",
+    "uptime-kuma",
+    "uptime.kuma.pet",
+    "github.com/louislam/uptime-kuma",
+    "Easy-to-use self-hosted uptime monitoring tool",
+    "GitHub",
+    "15",
+    "21",
+    "Icons",
+    "",
+    "",
+    "",
+    "91283",
+    "8396",
+    "2026-09-12",
+    "G",
+    [
+     117,
+     29,
+     105
+    ],
+    [
+     63
+    ],
+    "1398",
+    "121",
+    "885",
+    "549",
+    ""
+   ],
+   [
+    "1",
+    "Nextcloud",
+    "nextcloud",
+    "nextcloud.com",
+    "github.com/nextcloud/server",
+    "Open source content collaboration platform",
+    "GitHub",
+    "0",
+    "27",
+    "Icons",
+    "",
+    "",
+    "",
+    "36777",
+    "5179",
+    "2026-09-12",
+    "G",
+    [
+     86,
+     18,
+     19
+    ],
+    [
+     4,
+     3,
+     1,
+     5,
+     6,
+     2
+    ],
+    "1402",
+    "147",
+    "1228",
+    "206",
+    ""
+   ],
+   [
+    "79",
+    "Gitea",
+    "gitea",
+    "gitea.com",
+    "github.com/go-gitea/gitea",
+    "Forge software development package",
+    "GitHub",
+    "15",
+    "15",
+    "Icons",
+    "",
+    "",
+    "",
+    "57956",
+    "7133",
+    "2026-09-11",
+    "G",
+    [
+     40,
+     82
+    ],
+    [
+     70,
+     39
+    ],
+    "1130",
+    "105",
+    "1212",
+    "223",
+    ""
+   ],
+   [
+    "308",
+    "n8n",
+    "n8n",
+    "n8n.io",
+    "github.com/n8n-io/n8n",
+    "Workflow automation tool",
+    "GitHub",
+    "8",
+    "39",
+    "Icons",
+    "",
+    "",
+    "",
+    "204052",
+    "60640",
+    "2026-09-12",
+    "G",
+    [
+     74
+    ],
+    [
+     52,
+     53
+    ],
+    "1382",
+    "65",
+    "1068",
+    "367",
+    ""
+   ],
+   [
+    "336",
+    "AdGuard Home",
+    "adguard-home",
+    "adguard.com/adguard-home/overview.html",
+    "github.com/AdguardTeam/AdGuardHome",
+    "Network-wide ad and tracker blocking DNS server",
+    "GitHub",
+    "11",
+    "39",
+    "Icons",
+    "",
+    "",
+    "",
+    "36842",
+    "2512",
+    "2026-09-11",
+    "G",
+    [
+     63,
+     75
+    ],
+    [],
+    "1148",
+    "149",
+    "1225",
+    "210",
+    ""
+   ],
+   [
+    "92",
+    "Homepage",
+    "homepage",
+    "gethomepage.dev",
+    "github.com/gethomepage/homepage",
+    "Customizable homepage with service integrations",
+    "GitHub",
+    "11",
+    "21",
+    "Icons",
+    "",
+    "",
+    "Y",
+    "32523",
+    "2102",
+    "2026-09-12",
+    "G",
+    [
+     10
+    ],
+    [],
+    "1435",
+    "335",
+    "758",
+    "677",
+    ""
+   ],
+   [
+    "302",
+    "Grafana",
+    "grafana",
+    "grafana.com",
+    "github.com/grafana/grafana",
+    "Observability and data visualization platform",
+    "GitHub",
+    "0",
+    "39",
+    "Icons",
+    "",
+    "",
+    "",
+    "76702",
+    "14728",
+    "2026-09-12",
+    "G",
+    [
+     84
+    ],
+    [],
+    "1386",
+    "72",
+    "1337",
+    "98",
+    ""
+   ],
+   [
+    "206",
+    "Plausible",
+    "plausible",
+    "plausible.io",
+    "github.com/plausible/analytics",
+    "Simple, privacy-friendly web analytics",
+    "GitHub",
+    "0",
+    "11",
+    "Icons",
+    "",
+    "",
+    "",
+    "29036",
+    "1860",
+    "2026-09-11",
+    "G",
+    [
+     145
+    ],
+    [
+     56
+    ],
+    "1189",
+    "231",
+    "1100",
+    "335",
+    ""
+   ],
+   [
+    "189",
+    "Paperless-ngx",
+    "paperless-ngx",
+    "http://docs.paperless-ngx.com/",
+    "github.com/paperless-ngx/paperless-ngx",
+    "Scan, index and archive all your physical documents",
+    "GitHub",
+    "11",
+    "30",
+    "Icons",
+    "",
+    "Light",
+    "",
+    "45022",
+    "3101",
+    "2026-09-11",
+    "G",
+    [
+     12
+    ],
+    [],
+    "1203",
+    "281",
+    "824",
+    "610",
+    ""
+   ]
+  ],
+  "tags": [
+   [
+    100,
+    "2FA",
+    1,
+    0
+   ],
+   [
+    63,
+    "Ad Block",
+    1,
+    1
+   ],
+   [
+    86,
+    "Cloud Storage",
+    1,
+    0
+   ],
+   [
+    75,
+    "DNS",
+    1,
+    0
+   ],
+   [
+    10,
+    "Dashboard",
+    1,
+    1
+   ],
+   [
+    40,
+    "Development",
+    1,
+    0
+   ],
+   [
+    117,
+    "Docker",
+    1,
+    1
+   ],
+   [
+    12,
+    "Document Management",
+    1,
+    1
+   ],
+   [
+    18,
+    "File Management",
+    1,
+    0
+   ],
+   [
+    19,
+    "File Transfer and Sync",
+    1,
+    1
+   ],
+   [
+    82,
+    "Git",
+    1,
+    0
+   ],
+   [
+    26,
+    "Media Streaming",
+    1,
+    1
+   ],
+   [
+    29,
+    "Monitoring",
+    1,
+    1
+   ],
+   [
+    54,
+    "Movies",
+    1,
+    0
+   ],
+   [
+    32,
+    "Password Manager",
+    1,
+    1
+   ],
+   [
+    34,
+    "Photos",
+    1,
+    1
+   ],
+   [
+    55,
+    "Television",
+    1,
+    0
+   ],
+   [
+    105,
+    "Uptime",
+    1,
+    1
+   ],
+   [
+    84,
+    "Visualization",
+    1,
+    1
+   ],
+   [
+    145,
+    "Web Analytics",
+    1,
+    1
+   ],
+   [
+    74,
+    "Workflow Automation",
+    1,
+    0
+   ]
+  ]
+ }
+}

@@ -1,19 +1,29 @@
 import { randomUUID } from "node:crypto";
 import { promises as fs } from "node:fs";
 import path from "node:path";
-import { eq } from "drizzle-orm";
+import { asc, eq, sql } from "drizzle-orm";
 import { parse } from "yaml";
 import { z } from "zod";
 import { writeAudit } from "@/lib/db/audit";
 import { getDb, type Db } from "@/lib/db/client";
-import { projectContainers, projects, type Project } from "@/lib/db/schema";
+import {
+  deployments,
+  projectContainers,
+  projects,
+  stacks,
+  type Deployment,
+  type Project,
+  type Stack,
+} from "@/lib/db/schema";
 import { getDocker, type DockerClient } from "@/lib/docker";
 import type {
   ContainerStats,
   ContainerSummary,
+  DeploymentBrief,
   LogLine,
   ProjectGroup,
 } from "@/lib/docker/types";
+import { ServiceError } from "@/lib/errors";
 import {
   dockerUnreachableMessage,
   isDockerUnreachable,
@@ -27,15 +37,7 @@ import {
 } from "./env-file";
 import { groupContainers } from "./grouping";
 
-export class ServiceError extends Error {
-  constructor(
-    public status: number,
-    message: string,
-  ) {
-    super(message);
-    this.name = "ServiceError";
-  }
-}
+export { ServiceError };
 
 const MAX_COMPOSE_BYTES = 1_000_000;
 const MAX_ENV_VARS = 500;
@@ -107,9 +109,11 @@ export async function loadGroups(
   );
   const stats = Object.fromEntries(statsEntries);
 
-  const [projectRows, assignmentRows] = await Promise.all([
+  const [projectRows, assignmentRows, stackRows, latestRows] = await Promise.all([
     db.select().from(projects),
     db.select().from(projectContainers),
+    db.select().from(stacks).orderBy(asc(stacks.createdAt)),
+    latestDeploymentRows(db),
   ]);
 
   return {
@@ -118,10 +122,33 @@ export async function loadGroups(
       stats,
       projects: projectRows,
       assignments: assignmentRows,
+      stacks: stackRows,
+      latestDeployments: Object.fromEntries(latestRows.map((d) => [d.stackId, toDeploymentBrief(d)])),
     }),
     demoMode: client.mode === "demo",
     docker,
   };
+}
+
+export function toDeploymentBrief(d: Deployment): DeploymentBrief {
+  return {
+    id: d.id,
+    status: d.status,
+    trigger: d.trigger,
+    summary: d.summary,
+    startedAt: d.startedAt.toISOString(),
+    finishedAt: d.finishedAt ? d.finishedAt.toISOString() : null,
+  };
+}
+
+/** Most recent deployment per stack (one row per stack). */
+export async function latestDeploymentRows(db: Db): Promise<Deployment[]> {
+  return db
+    .select()
+    .from(deployments)
+    .where(
+      sql`${deployments.startedAt} = (SELECT MAX(d2.started_at) FROM deployments d2 WHERE d2.stack_id = ${deployments.stackId})`,
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -137,7 +164,7 @@ function normalizeComposeName(dirName: string): string {
   return cleaned || "project";
 }
 
-function slugify(name: string): string {
+export function slugify(name: string): string {
   const slug = name
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
@@ -146,7 +173,7 @@ function slugify(name: string): string {
   return slug || "project";
 }
 
-async function uniqueSlug(db: Db, name: string): Promise<string> {
+export async function uniqueSlug(db: Db, name: string): Promise<string> {
   const base = slugify(name);
   for (let i = 0; i < 50; i++) {
     const candidate = i === 0 ? base : `${base}-${i + 1}`;
@@ -160,12 +187,12 @@ async function uniqueSlug(db: Db, name: string): Promise<string> {
   return `${base}-${randomUUID().slice(0, 8)}`;
 }
 
-interface ComposeInfo {
+export interface ComposeInfo {
   composeProject: string;
   servicesCount: number;
 }
 
-async function inspectComposeFile(composePath: string): Promise<ComposeInfo> {
+export async function inspectComposeFile(composePath: string): Promise<ComposeInfo> {
   if (!path.isAbsolute(composePath)) {
     throw new ServiceError(400, "Compose path must be absolute.");
   }
@@ -279,12 +306,14 @@ export async function createProject(
   }
 
   const dup = await db
-    .select({ id: projects.id })
-    .from(projects)
-    .where(eq(projects.composeProject, composeProject))
+    .select({ id: stacks.id })
+    .from(stacks)
+    .where(eq(stacks.composeProject, composeProject))
     .limit(1);
   if (dup.length > 0) {
-    throw new ServiceError(409, `A project for "${composeProject}" already exists.`);
+    throw new ServiceError(409, `A project for "${composeProject}" already exists.`, {
+      code: "duplicate_compose_project",
+    });
   }
 
   const project: Project = {
@@ -299,7 +328,26 @@ export async function createProject(
     createdAt: now,
     updatedAt: now,
   };
-  await db.insert(projects).values(project);
+  // Legacy columns are still written so v2 clients keep seeing them; grouping
+  // uses the stack row.
+  const stack: Stack = {
+    id: randomUUID(),
+    projectId: project.id,
+    name: project.name,
+    slug: slugify(composeProject),
+    composeProject,
+    source: "local",
+    composePath,
+    managed: false,
+    templateId: null,
+    git: null,
+    createdAt: now,
+    updatedAt: now,
+  };
+  db.transaction((tx) => {
+    tx.insert(projects).values(project).run();
+    tx.insert(stacks).values(stack).run();
+  });
   await writeAudit(
     {
       userId: opts.userId,
@@ -322,7 +370,7 @@ export const updateProjectSchema = z.object({
   icon: z.string().trim().max(40).nullish(),
 });
 
-async function getProjectOr404(db: Db, id: string): Promise<Project> {
+export async function getProjectOr404(db: Db, id: string): Promise<Project> {
   const rows = await db.select().from(projects).where(eq(projects.id, id)).limit(1);
   if (rows.length === 0) throw new ServiceError(404, "Project not found.");
   return rows[0];
@@ -373,9 +421,7 @@ export async function setProjectContainers(
 ): Promise<void> {
   const db = opts.db ?? getDb();
   const project = await getProjectOr404(db, id);
-  if (project.kind !== "folder") {
-    throw new ServiceError(400, "Only folder projects can have container assignments.");
-  }
+  // v3: any project may hold manually assigned containers next to its stacks.
   const client = opts.client ?? getDocker();
   const known = new Set((await client.listContainers()).map((c) => c.name));
   const unknown = containerNames.filter((n) => !known.has(n));
@@ -409,14 +455,23 @@ async function composeProjectForEnv(
   id: string,
 ): Promise<{ project: Project; composePath: string }> {
   const project = await getProjectOr404(db, id);
-  if (project.kind !== "compose" || !project.composePath) {
-    throw new ServiceError(400, "Environment editing is only available for compose projects with a compose file.");
+  // v3: the project's first (oldest) stack with a compose file.
+  const [stack] = await db
+    .select()
+    .from(stacks)
+    .where(sql`${stacks.projectId} = ${id} AND ${stacks.composePath} IS NOT NULL`)
+    .orderBy(asc(stacks.createdAt))
+    .limit(1);
+  if (!stack?.composePath) {
+    throw new ServiceError(400, "Environment editing is only available for compose projects with a compose file.", {
+      code: "no_compose_file",
+    });
   }
-  const stat = await fs.stat(project.composePath).catch(() => null);
+  const stat = await fs.stat(stack.composePath).catch(() => null);
   if (!stat?.isFile()) {
-    throw new ServiceError(404, "The compose file no longer exists.");
+    throw new ServiceError(404, "The compose file no longer exists.", { code: "file_missing" });
   }
-  return { project, composePath: project.composePath };
+  return { project, composePath: stack.composePath };
 }
 
 export interface ProjectEnv {

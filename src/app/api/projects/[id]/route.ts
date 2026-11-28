@@ -1,5 +1,8 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { assertSameOrigin, isAuthError, requireApiUser } from "@/lib/auth/guards";
+import { guard, handleError, NO_STORE } from "@/lib/api/http";
+import { ensureDemoSeed } from "@/lib/demo/seed";
+import { loadProjectDetail } from "@/lib/stacks/service";
 import {
   deleteProject,
   ServiceError,
@@ -11,6 +14,19 @@ export const dynamic = "force-dynamic";
 
 interface Ctx {
   params: Promise<{ id: string }>;
+}
+
+/** Project detail by id or slug: group (containers, status), stacks with summaries + latest deployments. */
+export async function GET(req: NextRequest, ctx: Ctx) {
+  const auth = await guard(req);
+  if (isAuthError(auth)) return auth;
+  const { id } = await ctx.params;
+  await ensureDemoSeed();
+  try {
+    return NextResponse.json(await loadProjectDetail(id), { headers: NO_STORE });
+  } catch (err) {
+    return handleError(err, "Could not load the project");
+  }
 }
 
 export async function PATCH(req: NextRequest, ctx: Ctx) {

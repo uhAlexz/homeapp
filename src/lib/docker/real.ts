@@ -1,6 +1,7 @@
 import Docker from "dockerode";
 import type {
   ContainerHealth,
+  ContainerPort,
   ContainerState,
   ContainerStats,
   ContainerSummary,
@@ -56,6 +57,7 @@ function toSummary(c: any): ContainerSummary {
   const status: string = c.Status ?? "";
   const health = parseHealth(status);
   const project = labels["com.docker.compose.project"];
+  const ports = toPorts(c.Ports);
   return {
     id: c.Id,
     name: String(c.Names?.[0] ?? c.Id).replace(/^\//, ""),
@@ -74,7 +76,28 @@ function toSummary(c: any): ContainerSummary {
           composeConfigFiles: labels["com.docker.compose.project.config_files"],
         }
       : {}),
+    ...(ports.length > 0 ? { ports } : {}),
   };
+}
+
+function toPorts(raw: any): ContainerPort[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: ContainerPort[] = [];
+  for (const p of raw) {
+    if (typeof p?.PrivatePort !== "number") continue;
+    const type = p.Type === "udp" ? "udp" : "tcp";
+    const key = `${p.PrivatePort}/${p.PublicPort ?? ""}/${type}`;
+    if (seen.has(key)) continue; // IPv4 + IPv6 bindings are reported twice
+    seen.add(key);
+    out.push({
+      privatePort: p.PrivatePort,
+      ...(typeof p.PublicPort === "number" ? { publicPort: p.PublicPort } : {}),
+      type,
+      ...(typeof p.IP === "string" && p.IP ? { ip: p.IP } : {}),
+    });
+  }
+  return out;
 }
 
 export function computeStats(s: any): ContainerStats | null {

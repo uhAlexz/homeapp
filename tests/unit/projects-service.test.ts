@@ -242,13 +242,12 @@ describe("container actions", () => {
 });
 
 describe("folder assignments", () => {
-  it("rejects compose projects and accepts folders", async () => {
+  it("rejects unknown containers and accepts any project (v3)", async () => {
     const { groups } = await loadGroups(db, client);
-    const media = groupByName(groups, "Media");
     const utilities = groupByName(groups, "Utilities");
 
     await expect(
-      setProjectContainers(media.projectId!, ["jellyfin"], { userId: null, db, client }),
+      setProjectContainers(utilities.projectId!, ["no-such-container"], { userId: null, db, client }),
     ).rejects.toMatchObject({ status: 400 });
 
     await setProjectContainers(utilities.projectId!, ["uptime-kuma", "grafana"], {

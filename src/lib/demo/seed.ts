@@ -3,7 +3,7 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { eq } from "drizzle-orm";
 import { dataDir, getDb, type Db } from "@/lib/db/client";
-import { projectContainers, projects } from "@/lib/db/schema";
+import { projectContainers, projects, stacks } from "@/lib/db/schema";
 import { isDemoMode } from "@/lib/docker";
 
 /**
@@ -235,8 +235,11 @@ async function writeStackFiles(dir: string, stack: DemoStack): Promise<string> {
 }
 
 async function projectExists(db: Db, column: "slug" | "composeProject", value: string): Promise<boolean> {
-  const col = column === "slug" ? projects.slug : projects.composeProject;
-  const rows = await db.select({ id: projects.id }).from(projects).where(eq(col, value)).limit(1);
+  if (column === "composeProject") {
+    const rows = await db.select({ id: stacks.id }).from(stacks).where(eq(stacks.composeProject, value)).limit(1);
+    return rows.length > 0;
+  }
+  const rows = await db.select({ id: projects.id }).from(projects).where(eq(projects.slug, value)).limit(1);
   return rows.length > 0;
 }
 
@@ -262,8 +265,9 @@ export async function ensureDemoSeed(db: Db = getDb()): Promise<boolean> {
       if (!REGISTERED_COMPOSE.has(stack.project)) continue;
       if (await projectExists(db, "composeProject", stack.project)) continue;
       if (await projectExists(db, "slug", stack.slug)) continue;
+      const projectId = randomUUID();
       await db.insert(projects).values({
-        id: randomUUID(),
+        id: projectId,
         name: stack.name,
         slug: stack.slug,
         kind: "compose",
@@ -271,6 +275,20 @@ export async function ensureDemoSeed(db: Db = getDb()): Promise<boolean> {
         composeProject: stack.project,
         description: null,
         icon: stack.icon,
+        createdAt: now,
+        updatedAt: now,
+      });
+      await db.insert(stacks).values({
+        id: randomUUID(),
+        projectId,
+        name: stack.name,
+        slug: stack.slug,
+        composeProject: stack.project,
+        source: "local",
+        composePath: composePaths.get(stack.project)!,
+        managed: false,
+        templateId: null,
+        git: null,
         createdAt: now,
         updatedAt: now,
       });

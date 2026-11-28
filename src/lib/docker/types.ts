@@ -23,6 +23,15 @@ export interface ContainerSummary {
   composeProject?: string;
   composeService?: string;
   composeConfigFiles?: string;
+  /** Published/exposed ports; omitted when the container has none. */
+  ports?: ContainerPort[];
+}
+
+export interface ContainerPort {
+  privatePort: number;
+  publicPort?: number;
+  type: "tcp" | "udp";
+  ip?: string;
 }
 
 export interface ContainerStats {
@@ -107,15 +116,68 @@ export interface ProjectAssignment {
   containerName: string;
 }
 
+export type StackSourceKind = "local" | "inline" | "template" | "git";
+
+/** Stack row as consumed by the pure grouping function. */
+export interface StackRecord {
+  id: string;
+  projectId: string;
+  name: string;
+  slug: string;
+  source: StackSourceKind;
+  managed: boolean;
+  composeProject: string;
+  composePath: string | null;
+  templateId?: string | null;
+  /** Used to order a project's stacks (oldest first). */
+  createdAt?: Date | number | string;
+}
+
+export type DeploymentStatusKind = "queued" | "running" | "success" | "failed" | "cancelled";
+
+export interface DeploymentBrief {
+  id: string;
+  status: DeploymentStatusKind;
+  trigger: string;
+  summary: string | null;
+  /** ISO timestamps. */
+  startedAt: string;
+  finishedAt: string | null;
+}
+
 export type GroupStatus = "running" | "stopped" | "partial" | "degraded" | "empty";
+
+export interface StackSummary {
+  id: string;
+  name: string;
+  slug: string;
+  source: StackSourceKind;
+  managed: boolean;
+  composeProject: string;
+  composePath: string | null;
+  templateId: string | null;
+  status: GroupStatus;
+  containerCount: number;
+  runningCount: number;
+  latestDeployment: DeploymentBrief | null;
+}
 
 export interface ProjectGroup {
   key: string;
   projectId: string | null;
+  /** Project slug (URL segment); null for auto/ungrouped groups. */
+  slug: string | null;
   name: string;
+  /**
+   * Registered projects: "compose" when they have at least one stack, else
+   * "folder". Kept for v2 UI compatibility.
+   */
   kind: ProjectKind | "auto" | "ungrouped";
+  /** Compat: the first (oldest) stack's compose project / path. */
   composeProject: string | null;
   composePath: string | null;
+  /** v3: stacks of a registered project (empty for auto/ungrouped). */
+  stacks: StackSummary[];
   icon: string | null;
   /** Stored project description; null for auto/ungrouped groups or when unset. */
   description: string | null;

@@ -1,10 +1,13 @@
 import type {
   ContainerStats,
   ContainerSummary,
+  DeploymentBrief,
   GroupStatus,
   ProjectAssignment,
   ProjectGroup,
   ProjectRecord,
+  StackRecord,
+  StackSummary,
 } from "../docker/types";
 
 export interface GroupingInput {
@@ -12,6 +15,13 @@ export interface GroupingInput {
   stats: Record<string, ContainerStats | null | undefined>;
   projects: ProjectRecord[];
   assignments: ProjectAssignment[];
+  /**
+   * v3 stacks. When omitted (legacy callers/tests), one stack is synthesized
+   * per compose project row with a compose_project, mirroring migration 0002.
+   */
+  stacks?: StackRecord[];
+  /** Latest deployment per stack id. */
+  latestDeployments?: Record<string, DeploymentBrief | null | undefined>;
 }
 
 export function aggregateStatus(containers: ContainerSummary[]): GroupStatus {
@@ -28,30 +38,65 @@ export function aggregateStatus(containers: ContainerSummary[]): GroupStatus {
 const byName = (a: { name: string }, b: { name: string }) =>
   a.name.localeCompare(b.name, undefined, { sensitivity: "base" }) || a.name.localeCompare(b.name);
 
+const ts = (v: StackRecord["createdAt"]): number =>
+  v === undefined ? 0 : v instanceof Date ? v.getTime() : typeof v === "number" ? v : Date.parse(v) || 0;
+
+export function legacyStacks(projects: ProjectRecord[]): StackRecord[] {
+  return projects
+    .filter((p) => p.kind === "compose" && p.composeProject)
+    .map((p) => ({
+      id: `legacy:${p.id}`,
+      projectId: p.id,
+      name: p.name,
+      slug: p.composeProject!,
+      source: "local" as const,
+      managed: false,
+      composeProject: p.composeProject!,
+      composePath: p.composePath,
+    }));
+}
+
+/**
+ * Precedence: manual assignment (any registered project) > stack whose
+ * compose project matches the container label > auto group per unregistered
+ * label > "Ungrouped".
+ */
 export function groupContainers(input: GroupingInput): ProjectGroup[] {
   const { containers, stats, projects, assignments } = input;
-  const folderIds = new Set(projects.filter((p) => p.kind === "folder").map((p) => p.id));
+  const projectIds = new Set(projects.map((p) => p.id));
+  const stackList = (input.stacks ?? legacyStacks(projects)).filter((s) => projectIds.has(s.projectId));
+  const latest = input.latestDeployments ?? {};
+
   const manual = new Map<string, string>();
   for (const a of assignments) {
-    if (folderIds.has(a.projectId) && !manual.has(a.containerName)) manual.set(a.containerName, a.projectId);
-  }
-  const composeOwner = new Map<string, string>();
-  for (const p of projects) {
-    if (p.kind === "compose" && p.composeProject && !composeOwner.has(p.composeProject)) {
-      composeOwner.set(p.composeProject, p.id);
-    }
+    if (projectIds.has(a.projectId) && !manual.has(a.containerName)) manual.set(a.containerName, a.projectId);
   }
 
+  const stackOwner = new Map<string, StackRecord>();
+  for (const s of stackList) {
+    if (!stackOwner.has(s.composeProject)) stackOwner.set(s.composeProject, s);
+  }
+  const stacksByProject = new Map<string, StackRecord[]>();
+  for (const s of stackList) {
+    const list = stacksByProject.get(s.projectId) ?? [];
+    list.push(s);
+    stacksByProject.set(s.projectId, list);
+  }
+  for (const list of stacksByProject.values()) list.sort((a, b) => ts(a.createdAt) - ts(b.createdAt));
+
   const registered = new Map<string, ContainerSummary[]>(projects.map((p) => [p.id, []]));
+  const perStack = new Map<string, ContainerSummary[]>(stackList.map((s) => [s.id, []]));
   const auto = new Map<string, ContainerSummary[]>();
   const ungrouped: ContainerSummary[] = [];
 
   for (const c of containers) {
     const manualId = manual.get(c.name);
-    const composeId = c.composeProject ? composeOwner.get(c.composeProject) : undefined;
+    const stack = c.composeProject ? stackOwner.get(c.composeProject) : undefined;
     if (manualId) registered.get(manualId)!.push(c);
-    else if (composeId) registered.get(composeId)!.push(c);
-    else if (c.composeProject) {
+    else if (stack) {
+      registered.get(stack.projectId)!.push(c);
+      perStack.get(stack.id)!.push(c);
+    } else if (c.composeProject) {
       const list = auto.get(c.composeProject) ?? [];
       list.push(c);
       auto.set(c.composeProject, list);
@@ -59,7 +104,10 @@ export function groupContainers(input: GroupingInput): ProjectGroup[] {
   }
 
   const build = (
-    base: Pick<ProjectGroup, "key" | "projectId" | "name" | "kind" | "composeProject" | "composePath" | "icon" | "description">,
+    base: Pick<
+      ProjectGroup,
+      "key" | "projectId" | "slug" | "name" | "kind" | "composeProject" | "composePath" | "icon" | "description" | "stacks"
+    >,
     list: ContainerSummary[],
   ): ProjectGroup => {
     const sorted = [...list].sort(byName);
@@ -83,27 +131,60 @@ export function groupContainers(input: GroupingInput): ProjectGroup[] {
     };
   };
 
-  const registeredGroups = [...projects].sort(byName).map((p) =>
-    build(
+  const summarizeStack = (s: StackRecord): StackSummary => {
+    const list = perStack.get(s.id) ?? [];
+    return {
+      id: s.id,
+      name: s.name,
+      slug: s.slug,
+      source: s.source,
+      managed: s.managed,
+      composeProject: s.composeProject,
+      composePath: s.composePath,
+      templateId: s.templateId ?? null,
+      status: aggregateStatus(list),
+      containerCount: list.length,
+      runningCount: list.filter((c) => c.state === "running").length,
+      latestDeployment: latest[s.id] ?? null,
+    };
+  };
+
+  const registeredGroups = [...projects].sort(byName).map((p) => {
+    const own = stacksByProject.get(p.id) ?? [];
+    const first = own[0];
+    return build(
       {
         key: p.id,
         projectId: p.id,
+        slug: p.slug,
         name: p.name,
-        kind: p.kind,
-        composeProject: p.composeProject,
-        composePath: p.composePath,
+        kind: own.length > 0 ? "compose" : "folder",
+        composeProject: first?.composeProject ?? null,
+        composePath: first?.composePath ?? null,
         icon: p.icon,
         description: p.description ?? null,
+        stacks: own.map(summarizeStack),
       },
       registered.get(p.id) ?? [],
-    ),
-  );
+    );
+  });
 
   const autoGroups = [...auto.entries()]
     .map(([label, list]) => {
       const composePath = list.find((c) => c.composeConfigFiles)?.composeConfigFiles?.split(",")[0] ?? null;
       return build(
-        { key: `auto:${label}`, projectId: null, name: label, kind: "auto", composeProject: label, composePath, icon: null, description: null },
+        {
+          key: `auto:${label}`,
+          projectId: null,
+          slug: null,
+          name: label,
+          kind: "auto",
+          composeProject: label,
+          composePath,
+          icon: null,
+          description: null,
+          stacks: [],
+        },
         list,
       );
     })
@@ -113,7 +194,18 @@ export function groupContainers(input: GroupingInput): ProjectGroup[] {
   if (ungrouped.length > 0) {
     result.push(
       build(
-        { key: "ungrouped", projectId: null, name: "Ungrouped", kind: "ungrouped", composeProject: null, composePath: null, icon: null, description: null },
+        {
+          key: "ungrouped",
+          projectId: null,
+          slug: null,
+          name: "Ungrouped",
+          kind: "ungrouped",
+          composeProject: null,
+          composePath: null,
+          icon: null,
+          description: null,
+          stacks: [],
+        },
         ungrouped,
       ),
     );

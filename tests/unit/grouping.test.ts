@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { aggregateStatus, groupContainers } from "@/lib/projects/grouping";
-import type { ContainerSummary, ProjectRecord } from "@/lib/docker/types";
+import type { ContainerSummary, ProjectRecord, StackRecord } from "@/lib/docker/types";
 
 const c = (name: string, extra: Partial<ContainerSummary> = {}): ContainerSummary => ({
   id: `id-${name}`,
@@ -67,12 +67,13 @@ describe("groupContainers", () => {
       assignments: [
         { projectId: "p-tools", containerName: "portainer" },
         { projectId: "p-tools", containerName: "grafana" },
+        // v3: manual assignments count for any registered project, not just folders.
         { projectId: "p-media", containerName: "uptime-kuma" },
         { projectId: "p-unknown", containerName: "alpha" },
       ],
     });
 
-    expect(groups.map((g) => g.key)).toEqual(["p-empty", "p-media", "p-mon", "p-tools", "auto:Alpha-stack", "auto:zeta", "ungrouped"]);
+    expect(groups.map((g) => g.key)).toEqual(["p-empty", "p-media", "p-mon", "p-tools", "auto:Alpha-stack", "auto:zeta"]);
 
     const byKey = Object.fromEntries(groups.map((g) => [g.key, g]));
     expect(byKey["p-tools"].containers.map((x) => x.name)).toEqual(["grafana", "portainer"]);
@@ -84,10 +85,10 @@ describe("groupContainers", () => {
     expect(byKey["p-mon"].status).toBe("degraded");
     expect(byKey["p-mon"].cpuPercent).toBe(0);
 
-    expect(byKey["p-media"].containers.map((x) => x.name)).toEqual(["jellyfin", "sonarr"]);
+    expect(byKey["p-media"].containers.map((x) => x.name)).toEqual(["jellyfin", "sonarr", "uptime-kuma"]);
     expect(byKey["p-media"].status).toBe("partial");
     expect(byKey["p-media"].runningCount).toBe(1);
-    expect(byKey["p-media"].total).toBe(2);
+    expect(byKey["p-media"].total).toBe(3);
     expect(byKey["p-media"].cpuPercent).toBe(1.2);
     expect(byKey["p-media"].memBytes).toBe(100);
 
@@ -95,8 +96,7 @@ describe("groupContainers", () => {
     expect(byKey["p-empty"].total).toBe(0);
 
     expect(byKey["auto:zeta"]).toMatchObject({ name: "zeta", kind: "auto", projectId: null, status: "running" });
-    expect(byKey["ungrouped"]).toMatchObject({ name: "Ungrouped", kind: "ungrouped", status: "stopped" });
-    expect(byKey["ungrouped"].containers.map((x) => x.name)).toEqual(["uptime-kuma"]);
+    expect(byKey["ungrouped"]).toBeUndefined();
 
     const all = groups.flatMap((g) => g.containers.map((x) => x.id));
     expect(all.sort()).toEqual(containers.map((x) => x.id).sort());
@@ -130,5 +130,70 @@ describe("groupContainers", () => {
       assignments: [],
     });
     expect(groups[0]).toMatchObject({ key: "auto:x", cpuPercent: 0.1, memBytes: 15, runningCount: 3 });
+  });
+});
+
+describe("groupContainers with v3 stacks", () => {
+  const stack = (id: string, projectId: string, composeProject: string, createdAt: number, extra: Partial<StackRecord> = {}): StackRecord => ({
+    id,
+    projectId,
+    name: id,
+    slug: id,
+    source: "inline",
+    managed: true,
+    composeProject,
+    composePath: `/data/projects/${projectId}/${id}/compose.yaml`,
+    createdAt,
+    ...extra,
+  });
+
+  it("treats a multi-stack project as one cluster with per-stack summaries", () => {
+    const groups = groupContainers({
+      containers: [
+        c("web", { composeProject: "shop" }),
+        c("worker", { composeProject: "shop", state: "exited" }),
+        c("pg", { composeProject: "shop-db" }),
+        c("stray", { composeProject: "other" }),
+        c("manual"),
+      ],
+      stats: {},
+      projects: [proj("p-shop", "Shop", "folder")],
+      assignments: [{ projectId: "p-shop", containerName: "manual" }],
+      stacks: [stack("db", "p-shop", "shop-db", 2), stack("main", "p-shop", "shop", 1), stack("orphan", "p-gone", "gone", 0)],
+      latestDeployments: {
+        main: { id: "d1", status: "success", trigger: "create", summary: "Containers are up", startedAt: "2026-01-01T00:00:00.000Z", finishedAt: null },
+      },
+    });
+    const byKey = Object.fromEntries(groups.map((g) => [g.key, g]));
+    const shop = byKey["p-shop"];
+    expect(shop).toMatchObject({ kind: "compose", slug: "p-shop", composeProject: "shop", status: "partial", total: 4 });
+    expect(shop.composePath).toBe("/data/projects/p-shop/main/compose.yaml"); // oldest stack for compat
+    expect(shop.containers.map((x) => x.name)).toEqual(["manual", "pg", "web", "worker"]);
+    expect(shop.stacks.map((s) => ({ id: s.id, status: s.status, n: s.containerCount, running: s.runningCount }))).toEqual([
+      { id: "main", status: "partial", n: 2, running: 1 },
+      { id: "db", status: "running", n: 1, running: 1 },
+    ]);
+    expect(shop.stacks[0].latestDeployment?.id).toBe("d1");
+    expect(shop.stacks[1].latestDeployment).toBeNull();
+    // Stacks of unknown projects are ignored; their labels become auto groups.
+    expect(byKey["auto:other"]).toMatchObject({ kind: "auto", slug: null, stacks: [] });
+    expect(byKey["auto:gone"]).toBeUndefined();
+  });
+
+  it("synthesizes stacks from legacy compose rows when none are passed", () => {
+    const groups = groupContainers({
+      containers: [c("jellyfin", { composeProject: "media" })],
+      stats: {},
+      projects: [proj("p-media", "Media", "compose", "media")],
+      assignments: [],
+    });
+    expect(groups[0].stacks).toEqual([
+      expect.objectContaining({ id: "legacy:p-media", composeProject: "media", source: "local", managed: false, containerCount: 1 }),
+    ]);
+  });
+
+  it("an empty project with no stacks stays a folder", () => {
+    const groups = groupContainers({ containers: [], stats: {}, projects: [proj("p", "Empty", "compose")], assignments: [], stacks: [] });
+    expect(groups[0]).toMatchObject({ kind: "folder", composeProject: null, stacks: [], status: "empty" });
   });
 });

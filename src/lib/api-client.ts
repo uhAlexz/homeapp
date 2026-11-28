@@ -10,7 +10,16 @@ import { toast } from "sonner";
 
 export type ApiResult<T> =
   | { ok: true; data: T; status: number }
-  | { ok: false; error: string; status: number; data?: unknown };
+  | {
+      ok: false;
+      error: string;
+      status: number;
+      data?: unknown;
+      /** Server error details (`{ error, code?, hint?, field? }`) when present. */
+      code?: string;
+      hint?: string;
+      field?: string;
+    };
 
 export const OFFLINE_MESSAGE = "Couldn't reach Home. Check your connection and try again.";
 export const SESSION_EXPIRED_MESSAGE = "Your session expired. Sign in again to continue.";
@@ -37,6 +46,16 @@ function errorFrom(data: unknown, status: number): string {
   if (status === 429) return "Too many requests. Wait a moment and try again.";
   if (status >= 500) return `Home ran into a problem (${status}). Try again in a moment.`;
   return `Request failed (${status}).`;
+}
+
+function detailsFrom(data: unknown): { code?: string; hint?: string; field?: string } {
+  if (!data || typeof data !== "object") return {};
+  const d = data as Record<string, unknown>;
+  return {
+    ...(typeof d.code === "string" ? { code: d.code } : {}),
+    ...(typeof d.hint === "string" ? { hint: d.hint } : {}),
+    ...(typeof d.field === "string" ? { field: d.field } : {}),
+  };
 }
 
 /**
@@ -67,7 +86,7 @@ export async function apiFetch<T>(
     redirectToLogin("expired");
     return { ok: false, status: 401, error: SESSION_EXPIRED_MESSAGE, data };
   }
-  if (!res.ok) return { ok: false, status: res.status, error: errorFrom(data, res.status), data };
+  if (!res.ok) return { ok: false, status: res.status, error: errorFrom(data, res.status), data, ...detailsFrom(data) };
   return { ok: true, status: res.status, data: data as T };
 }
 

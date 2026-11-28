@@ -3,6 +3,7 @@ import path from "node:path";
 import type {
   BuildCacheEntry,
   ContainerHealth,
+  ContainerPort,
   ContainerState,
   ContainerStats,
   ContainerSummary,
@@ -35,6 +36,26 @@ interface MockContainer {
   volumes: string[];
   cpu: number;
   mem: number;
+  /** Set for containers created by the mock compose runner. */
+  configFiles?: string;
+  ports?: ContainerPort[];
+}
+
+/** Service definition handed to `upsertComposeProject` by the mock compose runner. */
+export interface MockComposeService {
+  name: string;
+  image: string;
+  containerName?: string | null;
+  ports?: { published?: number; target: number; protocol: "tcp" | "udp" }[];
+  /** Full docker volume names (already prefixed with the project). */
+  volumes?: string[];
+  healthcheck?: boolean;
+}
+
+export interface MockComposeResult {
+  created: string[];
+  recreated: string[];
+  removed: string[];
 }
 
 interface MockImage {
@@ -330,10 +351,11 @@ export class MockDockerClient implements DockerClient {
     const imageId = sha(c.image);
     const labels: Record<string, string> = {};
     if (c.project) {
+      const configFiles = c.configFiles ?? this.composePath(c.project);
       labels["com.docker.compose.project"] = c.project;
       labels["com.docker.compose.service"] = c.service ?? c.name;
-      labels["com.docker.compose.project.config_files"] = this.composePath(c.project);
-      labels["com.docker.compose.project.working_dir"] = path.dirname(this.composePath(c.project));
+      labels["com.docker.compose.project.config_files"] = configFiles;
+      labels["com.docker.compose.project.working_dir"] = path.dirname(configFiles.split(",")[0]);
     }
     return {
       id: c.id,
@@ -353,7 +375,155 @@ export class MockDockerClient implements DockerClient {
             composeConfigFiles: labels["com.docker.compose.project.config_files"],
           }
         : {}),
+      ...(c.ports && c.ports.length > 0 ? { ports: c.ports.map((p) => ({ ...p })) } : {}),
     };
+  }
+
+  // -------------------------------------------------------------------------
+  // Compose support for the mock compose runner (demo mode)
+  // -------------------------------------------------------------------------
+
+  hasImage(tag: string): boolean {
+    return [...this.images.values()].some((i) => i.repoTags.includes(tag));
+  }
+
+  /** Simulate a pull: adds the image if missing. Returns true when it was new. */
+  ensureImage(tag: string): boolean {
+    if (this.hasImage(tag)) return false;
+    const id = sha(tag);
+    const seed = [...tag].reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) >>> 0, 7);
+    this.images.set(id, {
+      id,
+      repoTags: [tag],
+      size: 40 * MB + (seed % 900) * MB,
+      sharedSize: 0,
+      createdAt: Date.now() - (seed % 60) * DAY,
+    });
+    return true;
+  }
+
+  /** Create the volume if missing. Returns true when it was new. */
+  ensureVolume(name: string, labels: Record<string, string> = {}): boolean {
+    if (this.volumes.has(name)) return false;
+    this.volumes.set(name, { name, driver: "local", size: 0, labels, createdAt: new Date().toISOString() });
+    return true;
+  }
+
+  composeProjectContainers(project: string): ContainerSummary[] {
+    const now = Date.now();
+    return [...this.containers.values()].filter((c) => c.project === project).map((c) => this.summarize(c, now, false));
+  }
+
+  /**
+   * `docker compose up -d --remove-orphans` against the in-memory state:
+   * replaces the project's containers with fresh running ones, removes orphans,
+   * and fails like Docker on container-name or host-port conflicts.
+   */
+  upsertComposeProject(project: string, services: MockComposeService[], configFiles: string): MockComposeResult {
+    const existing = [...this.containers.values()].filter((c) => c.project === project);
+    const nameFor = (s: MockComposeService) => s.containerName || `${project}-${s.name}-1`;
+
+    for (const s of services) {
+      const name = nameFor(s);
+      const clash = [...this.containers.values()].find((c) => c.name === name && c.project !== project);
+      if (clash) {
+        throw new Error(
+          `Error response from daemon: Conflict. The container name "/${name}" is already in use by container "${clash.id}". You have to remove (or rename) that container to be able to reuse that name.`,
+        );
+      }
+      for (const p of s.ports ?? []) {
+        if (!p.published) continue;
+        const busy = [...this.containers.values()].find(
+          (c) =>
+            c.project !== project &&
+            RUNNING_LIKE.includes(c.state) &&
+            (c.ports ?? []).some((x) => x.publicPort === p.published && x.type === p.protocol),
+        );
+        if (busy) {
+          throw new Error(
+            `Error response from daemon: driver failed programming external connectivity on endpoint ${name}: Bind for 0.0.0.0:${p.published} failed: port is already allocated`,
+          );
+        }
+      }
+    }
+
+    const result: MockComposeResult = { created: [], recreated: [], removed: [] };
+    const wanted = new Set(services.map((s) => s.name));
+    for (const c of existing) {
+      if (!wanted.has(c.service ?? c.name)) {
+        this.containers.delete(c.id);
+        result.removed.push(c.name);
+      }
+    }
+    const now = Date.now();
+    for (const s of services) {
+      this.ensureImage(s.image);
+      for (const v of s.volumes ?? []) this.ensureVolume(v, { "com.docker.compose.project": project });
+      const prev = existing.find((c) => (c.service ?? c.name) === s.name);
+      if (prev) this.containers.delete(prev.id);
+      const name = nameFor(s);
+      const id = `c-${createHash("sha256").update(`${project}/${s.name}/${now}/${Math.random()}`).digest("hex").slice(0, 12)}`;
+      const seed = [...name].reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) >>> 0, 11);
+      this.containers.set(id, {
+        id,
+        name,
+        image: s.image,
+        project,
+        service: s.name,
+        state: "running",
+        exitCode: 0,
+        hasHealthcheck: s.healthcheck === true,
+        changedAt: now,
+        createdAt: now,
+        sizeRw: (seed % 40) * MB,
+        volumes: [...(s.volumes ?? [])],
+        cpu: Math.round(((seed % 30) / 10 + 0.1) * 10) / 10,
+        mem: (32 + (seed % 400)) * 1024 * 1024,
+        configFiles,
+        ports: (s.ports ?? []).map((p) => ({
+          privatePort: p.target,
+          ...(p.published ? { publicPort: p.published, ip: "0.0.0.0" } : {}),
+          type: p.protocol,
+        })),
+      });
+      (prev ? result.recreated : result.created).push(name);
+    }
+    return result;
+  }
+
+  /** `docker compose down [--volumes]`. Returns removed container + volume names. */
+  removeComposeProject(project: string, opts: { volumes?: boolean } = {}): { containers: string[]; volumes: string[] } {
+    const containers: string[] = [];
+    for (const c of [...this.containers.values()]) {
+      if (c.project === project) {
+        this.containers.delete(c.id);
+        containers.push(c.name);
+      }
+    }
+    const volumes: string[] = [];
+    if (opts.volumes) {
+      for (const v of [...this.volumes.values()]) {
+        if (v.labels["com.docker.compose.project"] === project && this.refCount(v.name) === 0) {
+          this.volumes.delete(v.name);
+          volumes.push(v.name);
+        }
+      }
+    }
+    return { containers, volumes };
+  }
+
+  /** `docker compose restart`: restarts every container of the project. */
+  restartComposeProject(project: string): string[] {
+    const names: string[] = [];
+    const now = Date.now();
+    for (const c of this.containers.values()) {
+      if (c.project !== project) continue;
+      c.state = "running";
+      c.exitCode = 0;
+      c.changedAt = now;
+      names.push(c.name);
+    }
+    return names;
   }
 
   composePath(project: string): string {

@@ -16,6 +16,12 @@ SQLite (better-sqlite3) + Drizzle, dockerode, Vitest, Playwright.
 - `HOME_DEMO_MODE=true` — use the in-memory mock Docker client with seeded fixtures (no socket needed).
 - `DOCKER_SOCKET` (default `/var/run/docker.sock`; on Windows fall back to `//./pipe/docker_engine`).
 - `HOME_SECURE_COOKIES=true` — force `Secure` on cookies (otherwise inferred from `x-forwarded-proto`/https).
+- `HOME_SECRET_KEY` — base64 of 32 bytes for secrets at rest; otherwise `HOME_DATA_DIR/secret.key` is generated (back it up).
+- `HOME_SCHEDULER=off` — don't start the in-process scheduler. `HOME_TEMPLATES_OFFLINE=true` — bundled template snapshot only.
+- Foundation v3 modules: `src/lib/{secrets,errors,scheduler,startup}.ts`, `compose/` (parse, runner, cli, mock, errors),
+  `deploy/engine.ts`, `stacks/service.ts`, `templates/` (catalog, variables, snapshot — refresh with
+  `node scripts/fetch-template-snapshot.mjs`), `integrations/` (verify, service), `api/http.ts` (route helpers),
+  `src/instrumentation.ts` (boot: recover deployments, start scheduler), `GET /api/health` (no auth).
 
 ## Architecture
 ```

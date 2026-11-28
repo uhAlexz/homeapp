@@ -1,0 +1,32 @@
+# Example deployment of Home itself.
+#
+#   docker compose up -d   →   http://<server>:3000
+#
+# Data path: Home writes managed stacks to $HOME_DATA_DIR/projects/... and runs
+# `docker compose` against them through the host's Docker daemon. Relative bind
+# mounts in those stacks (e.g. ./files/config.yml from templates) are resolved
+# by the daemon on the HOST, so mount the data folder at the same absolute path
+# inside and outside the container (as below). The simpler `./data:/data` works
+# too if you only use stacks without bind mounts.
+name: home
+
+services:
+  home:
+    build: .
+    image: home:latest
+    container_name: home
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      HOME_DATA_DIR: /opt/home/data
+      # Optional: base64 of 32 random bytes (openssl rand -base64 32). Without it
+      # Home generates $HOME_DATA_DIR/secret.key on first start — back it up.
+      # HOME_SECRET_KEY: ""
+      # Set when Home is served over HTTPS by a proxy that doesn't send x-forwarded-proto.
+      # HOME_SECURE_COOKIES: "true"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /opt/home/data:/opt/home/data
+      # Optional: lets Home use the host's Tailscale (Tailscale Serve, zero config).
+      # - /var/run/tailscale:/var/run/tailscale
