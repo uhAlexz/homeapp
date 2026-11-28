@@ -720,50 +720,59 @@ export async function detectMinecraftCandidates(
     else groups.set(key, [c]);
   }
 
-  let inspects = 0;
-  const out: MinecraftCandidate[] = [];
+  // Image/port pass — free signals only.
+  const detected = new Map<string, { primary: ContainerSummary; edition: MinecraftEdition; port: number | null; reason: string }>();
   for (const [key, members] of groups) {
-    let primary: ContainerSummary | null = null;
-    let edition: MinecraftEdition | null = null;
-    let port: number | null = null;
-    let reason: string | null = null;
     for (const c of members) {
       const img = imageEdition(c.image);
       if (img) {
-        primary = c;
-        edition = img;
-        port = portHint(c)?.port ?? null;
-        reason = `Image ${c.image}`;
+        detected.set(key, { primary: c, edition: img, port: portHint(c)?.port ?? null, reason: `Image ${c.image}` });
         break;
       }
       const hint = portHint(c);
       if (hint) {
-        primary = c;
-        edition = hint.edition;
-        port = hint.port;
-        reason = `Port ${hint.edition === "bedrock" ? DEFAULT_PORT.bedrock : DEFAULT_PORT.java}`;
+        detected.set(key, {
+          primary: c,
+          edition: hint.edition,
+          port: hint.port,
+          reason: `Port ${hint.edition === "bedrock" ? DEFAULT_PORT.bedrock : DEFAULT_PORT.java}`,
+        });
         break;
       }
     }
-    // Environment pass — the expensive one, so only groups nothing matched,
-    // and only so many inspects per scan.
-    if (!edition && inspects < MAX_CANDIDATE_INSPECTS) {
-      for (const c of members) {
-        if (inspects >= MAX_CANDIDATE_INSPECTS) break;
-        inspects += 1;
-        const info = await docker.inspectContainer(c.id).catch(() => null);
-        const envKey = info?.env ? MINECRAFT_ENV_KEYS.find((k) => info.env![k] !== undefined) : undefined;
-        const cmdMatch = !envKey && info?.cmd ? MINECRAFT_CMD_RE.exec(info.cmd.join(" "))?.[0] : undefined;
-        if (!envKey && !cmdMatch) continue;
-        const hint = portHint(c);
-        primary = c;
-        edition = imageEdition(c.image) ?? hint?.edition ?? "java";
-        port = hint?.port ?? null;
-        reason = envKey ? `${envKey} env` : `${cmdMatch?.trim()} command`;
-        break;
-      }
-    }
-    if (!edition || !primary) continue;
+  }
+
+  // Inspect pass — the expensive one (one docker call per container). A large
+  // stack like supabase can burn the whole cap before a Minecraft workload is
+  // reached, so java-ish images inspect first; the cap still bounds the scan.
+  const JAVAISH_IMAGE_RE = /java|temurin|jdk|jre|openjdk|graalvm|minecraft|paper|purpur|forge|fabric/i;
+  const queue = [...groups.entries()]
+    .filter(([key]) => !detected.has(key))
+    .flatMap(([key, members]) => members.map((c) => ({ key, c })))
+    .sort((a, b) => Number(JAVAISH_IMAGE_RE.test(b.c.image)) - Number(JAVAISH_IMAGE_RE.test(a.c.image)));
+
+  let inspects = 0;
+  for (const { key, c } of queue) {
+    if (inspects >= MAX_CANDIDATE_INSPECTS || detected.has(key)) continue;
+    inspects += 1;
+    const info = await docker.inspectContainer(c.id).catch(() => null);
+    const envKey = info?.env ? MINECRAFT_ENV_KEYS.find((k) => info.env![k] !== undefined) : undefined;
+    const cmdMatch = !envKey && info?.cmd ? MINECRAFT_CMD_RE.exec(info.cmd.join(" "))?.[0] : undefined;
+    if (!envKey && !cmdMatch) continue;
+    const hint = portHint(c);
+    detected.set(key, {
+      primary: c,
+      edition: imageEdition(c.image) ?? hint?.edition ?? "java",
+      port: hint?.port ?? null,
+      reason: envKey ? `${envKey} env` : `${cmdMatch?.trim()} command`,
+    });
+  }
+
+  const out: MinecraftCandidate[] = [];
+  for (const [key, members] of groups) {
+    const hit = detected.get(key);
+    if (!hit) continue;
+    const { primary, edition, port, reason } = hit;
     out.push({
       key,
       name: key,
