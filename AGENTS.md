@@ -237,15 +237,42 @@ editor, Git, existing file) → deploy with live log.
 - Errors: every failure says what happened, why (when known), and the next step; server errors carry `code` + `hint`
   where possible (`{ error, code, hint, field? }`), and the UI shows hint text below the message.
 
-### Git deploys (on top of stacks with `source = 'git'`)
-- Providers in `src/lib/git/providers/*` implement `GitProviderAdapter` (`src/lib/adapters/git.ts`) with plain `fetch`:
-  GitHub (+GHES base URL), Gitea/Forgejo, GitLab, GitBucket (`<base>/api/v3`). Credentials come from `integrations`.
-  Demo mode: `DemoGitProvider` with fixture repos.
-- Checkout with isomorphic-git (shallow, branch only, token via onAuth) into the stack's `src/`; `.env` is untracked and kept.
-- Webhook `POST /api/webhooks/git/<stackId>` (no session): GitHub `X-Hub-Signature-256`, Gitea/Forgejo
-  `X-Gitea-Signature`/`X-Forgejo-Signature` (HMAC-SHA256), GitLab `X-Gitlab-Token` (constant-time); other branches/events → 202
-  ignored; rate-limited. Optional poller (`poll_interval_min`) for homelabs without a public URL. Auto-create webhook via
-  provider API when the instance `public_url` setting is set; otherwise show URL + secret to copy.
+### Phase 3 as built (git deploys, domains, backups — all shipped + verified)
+
+**Git deploys**
+- `src/lib/git/`: `providers/` (github, gitea, gitlab, gitbucket, demo + `getGitProvider` factory), `checkout.ts`
+  (isomorphic-git shallow clone into `<stackDir>/src`, preserves `.env` across checkouts, demo materialises fixtures),
+  `steps.ts` (`gitSteps` = Fetch-from-Git + validate/pull/up; engine `defaultSteps` uses it for git deploy/redeploy),
+  `webhook.ts` (signature verify per kind, branch filter, 30s dedupe window, enqueue `git_push`), `poller.ts`
+  (`poll_interval_min` → `git_poll` deploys, `lastCheckedAt` persisted, started from `startHome()`), `service.ts`
+  (view/update/rotate-secret/check-for-updates), `fixtures.ts` (demo repos).
+- APIs: `GET/PATCH /api/stacks/[id]/git`, `POST …/git/rotate-secret` + `…/git/check`, `POST /api/webhooks/git/[stackId]`
+  (public, secret-verified), browse APIs `/api/git/[integrationId]/{repos,branches,tree,file}`.
+- `createStack` git variant validates repo/branch/composeFile via provider (field errors), clones on first deploy;
+  auto-registers webhook when `HOME_PUBLIC_URL` is set.
+- UI: `src/components/project/git/` — `GitSourceForm` (shared by add-stack dialog + new-project wizard),
+  `StackSourceCard` (webhook URL/secret hint/rotate, autoDeploy + poll toggles, check-for-updates).
+- Watch out: `DeployContext` has no `db` — engine passes it via `defaultSteps(..., { db })` → `gitSteps(stack, {db})`.
+  Tailscale funnel is per host:port (`AllowFunnel`), not per path — views/checks report the live entry value.
+- Deploy enqueue with only `{db}` resolves runner via `getComposeRunner()` — tests need `setComposeRunnerForTests`.
+- A `demo_*` token in a real `integrations` row routes `getGitProvider` to `DemoGitProvider` — seed one to test the
+  full resolution path (as `tests/unit/git-deploys.test.ts` does).
+
+**Domains**
+- `src/lib/domains/service.ts` + `src/lib/cloudflare/` + `src/lib/tailscale/` (+ demo clients). Providers:
+  `port` (publish host port via redeploy), `tailscale` (local socket serve config), `cloudflare` (named tunnel + DNS
+  CNAME + ingress rules). APIs: `GET/POST /api/projects/[id]/domains`, `PATCH/DELETE /api/domains/[id]`, `POST …/check`.
+- UI: domains tab (provider status cards, add-domain dialog, services + host ports tables).
+
+**Backups**
+- `src/lib/backups/`: `tar.ts` (pure ustar/gzip), `engine.ts` (demo: real tar.gz locally; real: alpine helper via
+  `runEphemeral`; restore replace|merge; `recoverInterruptedBackups` from `startHome()`), `service.ts` (create/list/
+  get/delete/download/restore APIs), `config.ts` (`HOME_BACKUP_DIR`, `HOME_BACKUP_VOLUME`, `HOME_BACKUP_IMAGE`).
+- Schedule kinds `backup`/`command`/`cleanup` now in `SUPPORTED_SCHEDULE_KINDS` + scheduler dispatch + dialog config UI.
+- Archives include `.env` — treat as secret-bearing.
+- Dynamic-path fs access needs `/*turbopackIgnore: true*/` comments (see backups/engine, db/client) or build warns.
+
+**eslint**: `^_`-prefixed params are allowed-unused (config override) for interface-conformance signatures.
 
 ### Shipping Home itself
 `Dockerfile` (node:22-bookworm-slim + docker CLI + compose plugin, standalone output, `HOME_DATA_DIR=/data`, healthcheck)
