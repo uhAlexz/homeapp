@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+# Home — "There's nothing like Home."
+# One-line installer: builds the image from source and starts Home via Docker Compose.
+#
+#   curl -fsSL https://raw.githubusercontent.com/<owner>/home/main/install.sh | bash
+#
+# Options (env vars):
+#   HOME_INSTALL_DIR   install location           (default: ~/home)
+#   HOME_PORT          host port                  (default: 3000)
+#   HOME_REPO          git repo URL               (default: this repo's URL)
+#   HOME_REF           git ref to build           (default: main)
+#   HOME_IMAGE         prebuilt image to use      (skip build, e.g. ghcr.io/<owner>/home:latest)
+set -euo pipefail
+
+INSTALL_DIR="${HOME_INSTALL_DIR:-$HOME/home}"
+PORT="${HOME_PORT:-3000}"
+REPO="${HOME_REPO:-https://github.com/<owner>/home.git}"
+REF="${HOME_REF:-main}"
+IMAGE="${HOME_IMAGE:-}"
+
+say()  { printf '\033[1m%s\033[0m\n' "$*"; }
+ok()   { printf '  ✓ %s\n' "$*"; }
+die()  { printf 'Error: %s\n' "$*" >&2; exit 1; }
+
+say "Home — There's nothing like Home."
+echo
+
+# ── Preflight ────────────────────────────────────────────────────────────────
+command -v docker >/dev/null || die "Docker isn't installed. Get it first: https://docs.docker.com/engine/install"
+docker info >/dev/null 2>&1 || die "Can't reach the Docker daemon. Is it running, and is '$USER' in the docker group?"
+docker compose version >/dev/null 2>&1 || die "Docker Compose plugin missing (docker compose version). Install docker-compose-plugin."
+ok "Docker $(docker version --format '{{.Server.Version}}' 2>/dev/null || echo found) + Compose"
+
+[ -S /var/run/docker.sock ] || die "/var/run/docker.sock not found — Home needs the Docker socket."
+
+# ── Source ───────────────────────────────────────────────────────────────────
+if [ -n "$IMAGE" ]; then
+  ok "Using prebuilt image: $IMAGE"
+else
+  command -v git >/dev/null || die "git isn't installed (needed to fetch the source)."
+fi
+
+mkdir -p "$INSTALL_DIR"
+cd "$INSTALL_DIR"
+
+if [ -z "$IMAGE" ]; then
+  if [ -d .git ]; then
+    say "Updating source in $INSTALL_DIR"
+    git fetch --depth 1 origin "$REF" && git checkout -q FETCH_HEAD
+  else
+    say "Fetching Home ($REF) into $INSTALL_DIR"
+    git clone --depth 1 --branch "$REF" "$REPO" .
+  fi
+  ok "Source ready"
+fi
+
+# ── Compose file ─────────────────────────────────────────────────────────────
+cat > compose.yaml <<EOF
+# Home — self-hosted homelab control plane
+services:
+  home:
+    ${IMAGE:+image: $IMAGE}${IMAGE:-build: .}
+    container_name: home
+    restart: unless-stopped
+    ports:
+      - "$PORT:3000"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock   # required — Home manages Docker
+      - ./data:/data                                 # database, secrets, projects, backups
+    environment:
+      HOME_DATA_DIR: /data
+      # HOME_SECRET_KEY: ""                        # base64 of 32 bytes (optional — auto-generated)
+      # HOME_MCP_TOKEN: ""                         # bearer token for the MCP API
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+EOF
+ok "compose.yaml written"
+
+# ── Build + start ────────────────────────────────────────────────────────────
+say "Building Home (first run takes a few minutes)…"
+docker compose up -d --build
+
+ok "Home is up"
+
+HOST_IP=$(hostname -I 2>/dev/null | awk '{print $1}')
+echo
+say "Open Home at:"
+echo "    http://localhost:$PORT"
+[ -n "${HOST_IP:-}" ] && echo "    http://$HOST_IP:$PORT"
+echo
+echo "First visit runs the setup wizard — create your admin account there."
+echo
+echo "Manage:"
+echo "    docker compose -f $INSTALL_DIR/compose.yaml logs -f    # logs"
+echo "    docker compose -f $INSTALL_DIR/compose.yaml pull && docker compose -f $INSTALL_DIR/compose.yaml up -d   # update"
+echo
+echo "Note: mounting the Docker socket gives Home root-level control of this"
+echo "host's containers. Put it behind your tailnet/VPN, not the public internet."
