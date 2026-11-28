@@ -26,6 +26,7 @@ import type {
   ProjectGroup,
 } from "@/lib/docker/types";
 import { ServiceError } from "@/lib/errors";
+import { runPool } from "@/lib/pool";
 import {
   dockerUnreachableMessage,
   isDockerUnreachable,
@@ -52,27 +53,79 @@ const COMPOSE_FILE_NAMES = new Set([
 ]);
 
 // ---------------------------------------------------------------------------
-// Stats cache: 4s TTL, 2.5s per-call timeout so one slow container can't stall
+// Stats: stale-while-revalidate. Cached values are served immediately — even
+// when stale — while a single-flight background refresh refills stale entries.
+// Never-seen ids (cold start, newly discovered containers) get one bounded
+// inline fill (~8 in flight, ~2.5s deadline) so the first paint isn't all
+// nulls. A 2.5s per-call timeout keeps one slow container from stalling either
+// path; unreachable/slow calls resolve to null.
 // ---------------------------------------------------------------------------
 
 const STATS_TTL_MS = 4_000;
 const STATS_TIMEOUT_MS = 2_500;
+const STATS_FILL_DEADLINE_MS = 2_500;
+const STATS_CONCURRENCY = 8;
 const statsCache = new Map<string, { at: number; value: ContainerStats | null }>();
+let statsInflight: Promise<unknown> | null = null;
 
 export function invalidateStatsCache(id?: string): void {
   if (id) statsCache.delete(id);
   else statsCache.clear();
 }
 
-async function statsFor(client: DockerClient, id: string): Promise<ContainerStats | null> {
-  const hit = statsCache.get(id);
-  if (hit && Date.now() - hit.at < STATS_TTL_MS) return hit.value;
-  const value = await Promise.race([
-    client.getStats(id).catch(() => null),
-    new Promise<null>((resolve) => setTimeout(() => resolve(null), STATS_TIMEOUT_MS)),
-  ]);
-  statsCache.set(id, { at: Date.now(), value });
-  return value;
+/** One stats call, cached under any outcome (including timeout → null). */
+async function fetchStats(client: DockerClient, id: string, timeoutMs = STATS_TIMEOUT_MS): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const value = await Promise.race([
+      client.getStats(id).catch(() => null),
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), Math.max(1, timeoutMs));
+      }),
+    ]);
+    statsCache.set(id, { at: Date.now(), value });
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+/** Fire-and-forget single-flight revalidation of stale or missing entries. */
+function revalidateStats(client: DockerClient, ids: string[]): void {
+  if (statsInflight) return; // one refresh at a time, process-wide
+  const stale = ids.filter((id) => {
+    const hit = statsCache.get(id);
+    return !hit || Date.now() - hit.at >= STATS_TTL_MS;
+  });
+  if (stale.length === 0) return;
+  statsInflight = runPool(stale, STATS_CONCURRENCY, (id) => fetchStats(client, id))
+    .catch(() => {})
+    .finally(() => {
+      statsInflight = null;
+    });
+}
+
+/**
+ * Stats map for `ids` from the cache (stale values included; missing → null).
+ * Ids with no cached entry get one bounded inline fill; ids that can't be
+ * fetched within the deadline are left for the background refresh so this
+ * never blocks the page.
+ */
+async function collectStats(client: DockerClient, ids: string[]): Promise<Record<string, ContainerStats | null>> {
+  const missing = ids.filter((id) => !statsCache.has(id));
+  if (missing.length > 0 && !statsInflight) {
+    const deadline = Date.now() + STATS_FILL_DEADLINE_MS;
+    statsInflight = runPool(missing, STATS_CONCURRENCY, async (id) => {
+      const remaining = deadline - Date.now();
+      if (remaining > 0) await fetchStats(client, id, Math.min(STATS_TIMEOUT_MS, remaining));
+    })
+      .catch(() => {})
+      .finally(() => {
+        statsInflight = null;
+      });
+    await statsInflight;
+  }
+  revalidateStats(client, ids);
+  return Object.fromEntries(ids.map((id) => [id, statsCache.get(id)?.value ?? null] as const));
 }
 
 // ---------------------------------------------------------------------------
@@ -106,10 +159,7 @@ export async function loadGroups(
   }
 
   const running = containers.filter((c) => c.state === "running");
-  const statsEntries = await Promise.all(
-    running.map(async (c) => [c.id, await statsFor(client, c.id)] as const),
-  );
-  const stats = Object.fromEntries(statsEntries);
+  const stats = await collectStats(client, running.map((c) => c.id));
 
   const [projectRows, assignmentRows, stackRows, latestRows, domainRows] = await Promise.all([
     db.select().from(projects),
@@ -225,12 +275,16 @@ export async function inspectComposeFile(composePath: string): Promise<ComposeIn
   }
   const stat = await fs.stat(composePath).catch(() => null);
   if (!stat?.isFile()) {
-    throw new ServiceError(400, "Compose file does not exist.");
+    throw new ServiceError(400, "Compose file does not exist.", { code: "file_missing" });
   }
   if (stat.size > MAX_COMPOSE_BYTES) {
     throw new ServiceError(400, "Compose file is larger than 1 MB.");
   }
-  const text = await fs.readFile(composePath, "utf8");
+  const text = await fs.readFile(composePath, "utf8").catch((err: unknown) => {
+    throw new ServiceError(400, `Compose file is not readable: ${err instanceof Error ? err.message : String(err)}`, {
+      code: "file_unreadable",
+    });
+  });
   let doc: unknown;
   try {
     doc = parse(text);

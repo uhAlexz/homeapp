@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import Docker from "dockerode";
 import type {
+  BuildCachePruneResult,
   ContainerHealth,
   ContainerInspectInfo,
   ContainerMount,
@@ -141,10 +142,19 @@ export function toInspectInfo(info: any): ContainerInspectInfo {
       });
     }
   }
+  // `Config.Env` is a "KEY=value" list — reduce to a map for feature checks
+  // (e.g. Minecraft adoption detection reads EULA/TYPE).
+  const env: Record<string, string> = {};
+  for (const e of Array.isArray(info?.Config?.Env) ? info.Config.Env : []) {
+    if (typeof e !== "string") continue;
+    const i = e.indexOf("=");
+    if (i > 0) env[e.slice(0, i)] = e.slice(i + 1);
+  }
   return {
     id: String(info?.Id ?? ""),
     name: String(info?.Name ?? info?.Id ?? "").replace(/^\//, ""),
     mounts,
+    ...(Object.keys(env).length > 0 ? { env } : {}),
   };
 }
 
@@ -168,6 +178,19 @@ export function computeStats(s: any): ContainerStats | null {
 
 export function defaultSocketPath(): string {
   return process.env.DOCKER_SOCKET ?? (process.platform === "win32" ? "//./pipe/docker_engine" : "/var/run/docker.sock");
+}
+
+/** docker-modem errors carry `statusCode`; 4xx means the daemon rejected the request itself. */
+function isHttp4xx(err: unknown): boolean {
+  const code = (err as { statusCode?: unknown } | null)?.statusCode;
+  return typeof code === "number" && code >= 400 && code < 500;
+}
+
+/** Prefer the daemon's JSON `{"message": …}` body over docker-modem's wrapped message. */
+function dockerErrorMessage(err: unknown): string {
+  const json = (err as { json?: { message?: unknown } } | null)?.json;
+  if (typeof json?.message === "string" && json.message) return json.message;
+  return (err instanceof Error ? err.message : String(err)).trim() || "Docker request failed";
 }
 
 export class RealDockerClient implements DockerClient {
@@ -279,21 +302,61 @@ export class RealDockerClient implements DockerClient {
     await this.docker.getVolume(name).remove();
   }
 
-  async pruneBuildCache(ids: string[]): Promise<{ reclaimedBytes: number }> {
-    if (ids.length === 0) return { reclaimedBytes: 0 };
+  /**
+   * POST /build/prune with a JSON `filters` query arg; resolves to the number
+   * of bytes the daemon reports reclaimed. Rejects with a docker-modem error
+   * (err.statusCode carries the HTTP status) on non-200 responses.
+   */
+  private dialBuildPrune(filters: Record<string, string[]>): Promise<number> {
     const modem = (this.docker as any).modem;
-    const res: any = await new Promise((resolve, reject) => {
+    return new Promise<number>((resolve, reject) => {
       modem.dial(
         {
           path: "/build/prune?",
           method: "POST",
-          options: { filters: JSON.stringify({ id: ids }) },
+          options: { filters: JSON.stringify(filters) },
           statusCodes: { 200: true, 400: "bad parameter", 500: "server error" },
         },
-        (err: unknown, data: unknown) => (err ? reject(err) : resolve(data)),
+        (err: unknown, data: any) => (err ? reject(err) : resolve(Number(data?.SpaceReclaimed ?? 0))),
       );
     });
-    return { reclaimedBytes: Number(res?.SpaceReclaimed ?? 0) };
+  }
+
+  /**
+   * Prune specific build cache records. One `id`-filtered request is tried
+   * first; the BuildKit-backed daemon (the only builder on Docker ≥ 23.x)
+   * accepts each prune filter key at most once — `toBuildkitPruneInfo` in
+   * moby's builder-next turns a multi-value `id` into 400 "filters expect
+   * only one value". On a 4xx we fall back to one filtered request per id.
+   * We never send an UNFILTERED prune: daemons that reject `id` entirely
+   * fail each entry instead of wiping all build cache.
+   */
+  async pruneBuildCache(ids: string[]): Promise<BuildCachePruneResult> {
+    const unique = [...new Set(ids)];
+    if (unique.length === 0) return { reclaimedBytes: 0, results: [] };
+    try {
+      const reclaimedBytes = await this.dialBuildPrune({ id: unique });
+      return { reclaimedBytes, results: unique.map((id) => ({ id, ok: true })) };
+    } catch (err) {
+      if (!isHttp4xx(err)) throw err; // transport / 5xx: whole-operation failure
+    }
+    let reclaimedBytes = 0;
+    const results: BuildCachePruneResult["results"] = [];
+    for (const id of unique) {
+      try {
+        reclaimedBytes += await this.dialBuildPrune({ id: [id] });
+        results.push({ id, ok: true });
+      } catch (err) {
+        results.push({
+          id,
+          ok: false,
+          error: isHttp4xx(err)
+            ? `The Docker daemon rejected pruning this build cache entry: ${dockerErrorMessage(err)}`
+            : dockerErrorMessage(err),
+        });
+      }
+    }
+    return { reclaimedBytes, results };
   }
 
   // -------------------------------------------------------------------------
