@@ -269,4 +269,47 @@ describe("checkStackUpdates", () => {
     expect(checks.map((c) => c.stackName).sort()).toEqual(["media", "web"]);
     expect(checks.find((c) => c.stackName === "media")!.outdated).toBe(1);
   });
+
+  it("checkAllUpdates dedupes images shared by several stacks into one registry check", async () => {
+    await inlineStack("one", "services:\n  a:\n    image: registry.example.com/app/web:1\n");
+    await inlineStack("two", "services:\n  b:\n    image: registry.example.com/app/web:1\n");
+    const manifests = new Set<string>();
+    const impl: typeof fetch = async (_input, init) => {
+      if (init?.method === "HEAD") manifests.add(String(_input));
+      return new Response(null, { status: 200, headers: { "Docker-Content-Digest": "sha256:" + "c".repeat(64) } });
+    };
+    const checks = await checkAllUpdates({ db, docker, demo: false, fetch: impl, notifyEvents: false });
+    expect(checks).toHaveLength(2);
+    expect(manifests.size).toBe(1); // one HEAD for the shared image
+    expect(checks.every((c) => c.images[0]?.latest?.startsWith("sha256:"))).toBe(true);
+  });
+
+  it("checkAllUpdates checks unique images in parallel, bounded at 6 in flight", async () => {
+    const services = Array.from({ length: 10 }, (_, i) => `  s${i}:\n    image: registry.example.com/img${i}:1\n`).join("");
+    await inlineStack("many", `services:\n${services}`);
+    let inflight = 0;
+    let max = 0;
+    const impl: typeof fetch = async (_input, init) => {
+      if (init?.method === "HEAD") {
+        inflight++;
+        max = Math.max(max, inflight);
+        await new Promise((r) => setTimeout(r, 5));
+        inflight--;
+      }
+      return new Response(null, { status: 200, headers: { "Docker-Content-Digest": "sha256:" + "d".repeat(64) } });
+    };
+    const checks = await checkAllUpdates({ db, docker, demo: false, fetch: impl, notifyEvents: false });
+    expect(checks[0].images).toHaveLength(10);
+    expect(max).toBe(6); // actually parallel, but capped
+  });
+
+  it("checkAllUpdates keeps per-image errors on the image without failing the stack", async () => {
+    await inlineStack("web", "services:\n  cache:\n    image: registry.example.com/app/cache:1\n");
+    const impl: typeof fetch = async () => new Response("down", { status: 503 });
+    const checks = await checkAllUpdates({ db, docker, demo: false, fetch: impl, notifyEvents: false });
+    expect(checks).toHaveLength(1);
+    expect(checks[0].error).toBeUndefined();
+    expect(checks[0].images[0].error).toBeTruthy();
+    expect(checks[0].images[0].latest).toBeNull();
+  });
 });

@@ -17,9 +17,9 @@ import { UmbrelImporter, type UmbrelDeps } from "./umbrel";
 /**
  * Import orchestrator: validates the connect config (zod → field errors),
  * builds the right adapter and runs detect/scan/apply. Demo mode returns
- * fixture plans — two Dokploy compose apps and two Umbrel apps — with no
- * network or filesystem access; apply still creates real projects (inline
- * stacks) against the demo db.
+ * fixture plans — a Dokploy project with a compose app and a swarm app, and
+ * two Umbrel apps — with no network or filesystem access; apply still creates
+ * real projects and stacks against the demo db.
  */
 
 // ---------------------------------------------------------------------------
@@ -92,20 +92,6 @@ volumes:
   uptime_data:
 `;
 
-const DEMO_DOKPLOY_YAML_B = `services:
-  vaultwarden:
-    image: vaultwarden/server:1.32.5
-    container_name: vaultwarden
-    restart: unless-stopped
-    environment:
-      DOMAIN: https://vault.demo.example
-      WEBSOCKET_ENABLED: "true"
-    volumes:
-      - vw_data:/data
-volumes:
-  vw_data:
-`;
-
 const DEMO_UMBREL_YAML_A = `services:
   jellyfin:
     image: jellyfin/jellyfin:10.9.11
@@ -146,15 +132,21 @@ export function demoPlanFor(source: "dokploy" | "umbrel"): ImportPlan {
         env: { TZ: "Europe/Berlin" },
         volumes: ["uptime_data"],
         domains: ["status.demo.example"],
+        projectName: "Demo Apps",
+        appName: "demo-apps-uptime-kuma-a1b2c3",
+        composePath: "/etc/dokploy/compose/demo-apps-uptime-kuma-a1b2c3/code/docker-compose.yml",
+        warning:
+          "Home can't see /etc/dokploy/compose/demo-apps-uptime-kuma-a1b2c3/code/docker-compose.yml — the stack still groups its containers, but mount /etc/dokploy into Home to manage files.",
       },
       {
-        externalId: "demo-compose-vault",
-        name: "vaultwarden",
-        kind: "compose",
-        composeYaml: DEMO_DOKPLOY_YAML_B,
-        env: { DOMAIN: "https://vault.demo.example", WEBSOCKET_ENABLED: "true" },
-        volumes: ["vw_data"],
-        domains: ["vault.demo.example"],
+        externalId: "demo-app-minie",
+        name: "minie",
+        kind: "application",
+        env: { TOKEN: "demo-token" },
+        volumes: [],
+        domains: [],
+        projectName: "Demo Apps",
+        appName: "demo-apps-minie-d4e5f6",
       },
     ];
     return { source: "dokploy", apps, warnings: [] };

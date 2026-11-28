@@ -67,7 +67,11 @@ public/app-icons/       vendored logos; regenerate with `node scripts/fetch-app-
 - `audit_log(id, at, user_id, action, target, details json, bytes_reclaimed)`
 
 ### Grouping precedence (src/lib/projects/grouping.ts)
-manual folder assignment > registered compose project (label match) > auto group per unregistered compose label > "Ungrouped".
+manual folder assignment > registered stack (workload-key match) > auto group per unregistered key > "Ungrouped".
+Workload key = `workloadKey(c)` (docker/types.ts) = `com.docker.compose.project` label, else `com.docker.swarm.service.name` —
+Swarm-mode hosts (e.g. Dokploy Swarm) deploy task containers with no compose labels; the service name is stable
+across replicas/redeploys (task names aren't). A stack's `compose_project` matches either, so adopting a swarm
+service needs no schema change. Every container→stack lookup must go through `workloadKey`, never `c.composeProject` alone.
 Aggregate status: all running → `running`; none running → `stopped`; mixed → `partial`; any restarting/unhealthy/dead → `degraded`.
 
 ### Debloat rules (src/lib/debloat/plan.ts)

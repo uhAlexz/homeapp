@@ -26,8 +26,14 @@ export async function executeCleanup(client: DockerClient, items: DebloatItem[])
     if (list.length === 0) continue;
     if (cat === "buildCache") {
       try {
-        await client.pruneBuildCache(list.map((i) => i.id));
-        for (const item of list) results.push({ item, ok: true });
+        // Per-id outcomes: daemons that reject some entries still prune the rest.
+        const prune = await client.pruneBuildCache(list.map((i) => i.id));
+        const byId = new Map(prune.results.map((r) => [r.id, r]));
+        for (const item of list) {
+          const r = byId.get(item.id);
+          if (r && !r.ok) results.push({ item, ok: false, error: r.error ?? "Prune failed" });
+          else results.push({ item, ok: true });
+        }
       } catch (err) {
         for (const item of list) results.push({ item, ok: false, error: errorMessage(err) });
       }

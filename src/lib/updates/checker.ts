@@ -3,6 +3,7 @@ import { and, desc, eq } from "drizzle-orm";
 import { getDb, type Db } from "@/lib/db/client";
 import { notificationEvents, projects, stacks, type Project, type Stack } from "@/lib/db/schema";
 import { getDocker, type DockerClient } from "@/lib/docker";
+import { runPool } from "@/lib/pool";
 import { parseImageRef, type ImageRef } from "@/lib/updates/ref";
 import { getStackCompose, getStackEnv, getStackOr404 } from "@/lib/stacks/service";
 import { parseCompose } from "@/lib/compose/parse";
@@ -24,6 +25,8 @@ import { notify } from "@/lib/notifications/service";
  */
 
 const CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+/** Remote digest checks in flight at once — registries rate-limit aggressively. */
+const REGISTRY_CONCURRENCY = 6;
 const MANIFEST_ACCEPT = [
   "application/vnd.docker.distribution.manifest.v2+json",
   "application/vnd.docker.distribution.manifest.list.v2+json",
@@ -262,6 +265,37 @@ async function notifyOutdated(
   ).catch((err) => console.error("update notification failed", err));
 }
 
+/** One compose image → ImageUpdate; per-image registry failures land on `error`. */
+async function checkImage(
+  image: string,
+  local: Map<string, string>,
+  demo: boolean,
+  deps: UpdateCheckDeps,
+): Promise<ImageUpdate> {
+  const ref = parseImageRef(image);
+  if (!ref) {
+    return { image, current: null, latest: null, outdated: false, error: "The image is pinned by digest." };
+  }
+  const current = local.get(`${ref.registry}/${ref.repository}`) ?? null;
+  try {
+    const latest = demo ? demoLatest(ref, current) : await remoteDigest(ref, deps);
+    return {
+      image,
+      current,
+      latest,
+      outdated: current !== null && latest !== null && current !== latest,
+    };
+  } catch (err) {
+    return {
+      image,
+      current,
+      latest: null,
+      outdated: false,
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
 export async function checkStackUpdates(stackId: string, deps: UpdateCheckDeps = {}): Promise<StackUpdateCheck> {
   const db = deps.db ?? getDb();
   const state = cacheState();
@@ -289,30 +323,8 @@ export async function checkStackUpdates(stackId: string, deps: UpdateCheckDeps =
   const local = await localDigestMap(docker);
   const demo = deps.demo ?? docker.mode === "demo";
 
-  base.images = await Promise.all(
-    imageNames.map(async (image): Promise<ImageUpdate> => {
-      const ref = parseImageRef(image);
-      if (!ref) return { image, current: null, latest: null, outdated: false, error: "The image is pinned by digest." };
-      const key = `${ref.registry}/${ref.repository}`;
-      const current = local.get(key) ?? null;
-      try {
-        const latest = demo ? demoLatest(ref, current) : await remoteDigest(ref, deps);
-        return {
-          image,
-          current,
-          latest,
-          outdated: current !== null && latest !== null && current !== latest,
-        };
-      } catch (err) {
-        return {
-          image,
-          current,
-          latest: null,
-          outdated: false,
-          error: err instanceof Error ? err.message : String(err),
-        };
-      }
-    }),
+  base.images = await runPool(imageNames, REGISTRY_CONCURRENCY, (image) =>
+    checkImage(image, local, demo, deps),
   );
   base.outdated = base.images.filter((i) => i.outdated).length;
 
@@ -331,24 +343,59 @@ export async function checkAllUpdates(deps: UpdateCheckDeps = {}): Promise<Stack
   const state = cacheState();
   if (!deps.force && state.all && Date.now() - state.all.at < CACHE_TTL_MS) return state.all.results;
 
+  const docker = deps.docker ?? getDocker();
+  const demo = deps.demo ?? docker.mode === "demo";
   const rows = await db.select().from(stacks);
-  const results: StackUpdateCheck[] = [];
-  // Sequential keeps registry rate limits (and the demo) boring and predictable.
-  for (const stack of rows) {
-    try {
-      results.push(await checkStackUpdates(stack.id, { ...deps, db, force: true }));
-    } catch {
-      const project = await stackProject(stack, db);
-      results.push({
+
+  // Phase 1 is local work only (compose parse + env interpolation), so it can
+  // fan out freely; per-stack failures land on the stack's `error` field.
+  const work = await Promise.all(
+    rows.map(async (stack) => {
+      const base: StackUpdateCheck = {
         stackId: stack.id,
         stackName: stack.name,
-        projectSlug: project?.slug ?? "",
+        projectSlug: "",
         checkedAt: new Date().toISOString(),
         outdated: 0,
         images: [],
-        error: "The update check failed for this stack.",
-      });
+      };
+      let project: Project | null = null;
+      let imageNames: string[] = [];
+      try {
+        project = await stackProject(stack, db);
+        base.projectSlug = project?.slug ?? "";
+        const found = await stackImages(stack, db);
+        if (found.error) base.error = found.error;
+        else imageNames = found.images;
+      } catch {
+        base.error = "The update check failed for this stack.";
+      }
+      return { stack, project, base, imageNames };
+    }),
+  );
+
+  // Phase 2: one local digest map, then the union of unique images checked
+  // with bounded concurrency — N stacks × M images stay within the pool limit
+  // instead of serialising per stack or bursting unbounded.
+  const local = await localDigestMap(docker);
+  const uniqueImages = [...new Set(work.flatMap((w) => w.imageNames))];
+  const updatesByImage = new Map(
+    (await runPool(uniqueImages, REGISTRY_CONCURRENCY, (image) => checkImage(image, local, demo, deps))).map(
+      (u) => [u.image, u],
+    ),
+  );
+
+  const results: StackUpdateCheck[] = [];
+  for (const { stack, project, base, imageNames } of work) {
+    base.images = imageNames.map((image) => updatesByImage.get(image)!);
+    base.outdated = base.images.filter((i) => i.outdated).length;
+    if (base.outdated > 0 && deps.notifyEvents !== false) {
+      await notifyOutdated(stack, project, base.images.filter((i) => i.outdated), db, deps).catch((err) =>
+        console.error("update notification failed", err),
+      );
     }
+    state.perStack.set(stack.id, { at: Date.now(), result: base });
+    results.push(base);
   }
   state.all = { at: Date.now(), results };
   return results;

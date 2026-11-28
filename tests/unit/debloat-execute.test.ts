@@ -69,6 +69,36 @@ describe("executeCleanup", () => {
     expect(result).toMatchObject({ reclaimedBytes: 0, failed: 4 });
     expect(result.results.every((r) => r.error === "boom")).toBe(true);
   });
+
+  it("maps per-id prune outcomes onto the right items, keeping partial failures partial", async () => {
+    const docker = createMockDocker();
+    const doomed = "k4yh2m8q1x0w9v7c3b5n6z1a2"; // a seeded build cache record
+    docker.pruneBuildCache = async (ids) => ({
+      reclaimedBytes: 0,
+      results: ids.map((id) =>
+        id === doomed ? { id, ok: false, error: "the daemon rejected this entry" } : { id, ok: true },
+      ),
+    });
+    const plan = planDebloat(await docker.diskUsage());
+    const items = plan.categories.buildCache.items;
+    expect(items.some((i) => i.id === doomed)).toBe(true);
+
+    const result = await executeCleanup(docker, items);
+    expect(result.failed).toBe(1);
+    const failed = result.results.find((r) => !r.ok)!;
+    expect(failed.item.id).toBe(doomed);
+    expect(failed.error).toBe("the daemon rejected this entry");
+    expect(result.reclaimedBytes).toBe(sumBytes(items.filter((i) => i.id !== doomed)));
+  });
+
+  it("reports a missing build cache record as a per-item failure in the mock", async () => {
+    const docker = createMockDocker();
+    const ghost: DebloatItem = { id: "no-such-cache", category: "buildCache", label: "cache", detail: "", bytes: 5 };
+    const result = await executeCleanup(docker, [ghost]);
+    expect(result.failed).toBe(1);
+    expect(result.results[0].error).toContain("No such build cache entry");
+    expect(result.reclaimedBytes).toBe(0);
+  });
 });
 
 const order = ["exitedContainers", "danglingImages", "unusedImages", "orphanedVolumes", "buildCache"];

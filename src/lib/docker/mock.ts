@@ -4,6 +4,7 @@ import path from "node:path";
 import { parseCompose } from "@/lib/compose/parse";
 import type {
   BuildCacheEntry,
+  BuildCachePruneResult,
   ContainerHealth,
   ContainerInspectInfo,
   ContainerMount,
@@ -51,6 +52,8 @@ interface MockContainer {
   ports?: ContainerPort[];
   /** Extra labels (system containers like home-cloudflared). */
   extraLabels?: Record<string, string>;
+  /** `Config.Env` values surfaced by inspectContainer (system containers get spec.env). */
+  env?: Record<string, string>;
 }
 
 /** Service definition handed to `upsertComposeProject` by the mock compose runner. */
@@ -600,7 +603,7 @@ export class MockDockerClient implements DockerClient {
 
   async inspectContainer(id: string): Promise<ContainerInspectInfo> {
     const c = this.get(id);
-    return { id: c.id, name: c.name, mounts: await this.mountsFor(c) };
+    return { id: c.id, name: c.name, mounts: await this.mountsFor(c), ...(c.env ? { env: { ...c.env } } : {}) };
   }
 
   private volumeMountpoint(name: string): string {
@@ -767,15 +770,24 @@ export class MockDockerClient implements DockerClient {
     this.volumes.delete(name);
   }
 
-  async pruneBuildCache(ids: string[]): Promise<{ reclaimedBytes: number }> {
+  async pruneBuildCache(ids: string[]): Promise<BuildCachePruneResult> {
     let reclaimedBytes = 0;
+    const results: BuildCachePruneResult["results"] = [];
     for (const id of new Set(ids)) {
       const entry = this.buildCache.get(id);
-      if (!entry || entry.inUse) continue;
+      if (!entry) {
+        results.push({ id, ok: false, error: `No such build cache entry: ${id}` });
+        continue;
+      }
+      if (entry.inUse) {
+        results.push({ id, ok: false, error: "Build cache entry is in use" });
+        continue;
+      }
       reclaimedBytes += entry.size;
       this.buildCache.delete(id);
+      results.push({ id, ok: true });
     }
-    return { reclaimedBytes };
+    return { reclaimedBytes, results };
   }
 
   // -------------------------------------------------------------------------
@@ -812,6 +824,7 @@ export class MockDockerClient implements DockerClient {
         cpu: 0.1,
         mem: 16 * 1024 * 1024,
         extraLabels: labels,
+        ...(spec.env ? { env: { ...spec.env } } : {}),
       });
       this.networkAttachments.set(id, new Set(["bridge"]));
       return id;

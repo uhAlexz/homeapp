@@ -8,7 +8,7 @@
  * re-scans on apply so what lands is always fresh.
  */
 
-import { useState, type FormEvent } from "react";
+import { Fragment, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { ArrowLeft, Check, Download, Server, Warning } from "@/components/icons";
 import { EmptyState, Spinner } from "@/components/projects/parts";
@@ -182,6 +182,8 @@ export function ImportersClient({ demo = false }: { demo?: boolean }) {
 
   const sourceMeta = SOURCES.find((s) => s.source === source);
   const selectedApps = (plan?.apps ?? []).filter((a) => selected.has(a.externalId));
+  const planGroups = groupApps(plan?.apps ?? []);
+  const selectedGroups = groupApps(selectedApps);
 
   return (
     <div className="space-y-5">
@@ -364,8 +366,17 @@ export function ImportersClient({ demo = false }: { demo?: boolean }) {
                 </label>
               </div>
               <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
-                {plan.apps.map((app) => (
-                  <AppRow key={app.externalId} app={app} checked={selected.has(app.externalId)} onChange={toggle} />
+                {planGroups.map((group) => (
+                  <Fragment key={group.projectName || "apps"}>
+                    {group.projectName ? (
+                      <li className="bg-muted/40 px-4 py-2 text-xs font-medium text-muted-foreground">
+                        {group.projectName}
+                      </li>
+                    ) : null}
+                    {group.apps.map((app) => (
+                      <AppRow key={app.externalId} app={app} checked={selected.has(app.externalId)} onChange={toggle} />
+                    ))}
+                  </Fragment>
                 ))}
               </ul>
             </>
@@ -398,27 +409,41 @@ export function ImportersClient({ demo = false }: { demo?: boolean }) {
               <div className="space-y-1">
                 <h2 className="text-base font-medium">Ready to import</h2>
                 <p className="text-sm text-muted-foreground">
-                  {selectedApps.length === 1
-                    ? "1 app will become a Home project."
-                    : `${selectedApps.length} apps will become Home projects.`}{" "}
                   {source === "dokploy"
-                    ? "Each gets a managed stack with its compose file and environment copied in — nothing starts until you deploy."
+                    ? "Each Dokploy project becomes a Home project and each app a stack inside it — the stacks point at the workloads already running on the host, nothing is redeployed."
+                    : selectedApps.length === 1
+                      ? "1 app will become a Home project."
+                      : `${selectedApps.length} apps will become Home projects.`}{" "}
+                  {source === "dokploy"
+                    ? "Grouping matches the live containers, so they show up straight away."
                     : "Each becomes a project that points at the compose file already on disk — nothing is copied or moved."}
                 </p>
               </div>
               <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
-                {selectedApps.map((app) => (
-                  <li key={app.externalId} className="flex items-center gap-3 px-4 py-3">
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-sm font-medium text-foreground">{app.name}</span>
-                      <span className="block truncate text-xs text-muted-foreground">
-                        {app.volumes.length > 0
-                          ? `${app.volumes.length} named ${app.volumes.length === 1 ? "volume" : "volumes"}`
-                          : "No named volumes"}
-                        {app.domains.length > 0 ? ` · ${app.domains.join(", ")}` : ""}
-                      </span>
-                    </span>
-                  </li>
+                {selectedGroups.map((group) => (
+                  <Fragment key={group.projectName || "apps"}>
+                    {group.projectName ? (
+                      <li className="bg-muted/40 px-4 py-2 text-xs font-medium text-muted-foreground">
+                        {group.projectName}
+                      </li>
+                    ) : null}
+                    {group.apps.map((app) => (
+                      <li key={app.externalId} className="flex items-center gap-3 px-4 py-3">
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-sm font-medium text-foreground">{app.name}</span>
+                          <span className="block truncate text-xs text-muted-foreground">
+                            {app.volumes.length > 0
+                              ? `${app.volumes.length} named ${app.volumes.length === 1 ? "volume" : "volumes"}`
+                              : "No named volumes"}
+                            {app.domains.length > 0 ? ` · ${app.domains.join(", ")}` : ""}
+                          </span>
+                          {app.warning ? (
+                            <span className="mt-1 block text-xs text-status-warning">{app.warning}</span>
+                          ) : null}
+                        </span>
+                      </li>
+                    ))}
+                  </Fragment>
                 ))}
               </ul>
               {applyError ? <ErrorCallout message={applyError.message} hint={applyError.hint} /> : null}
@@ -452,6 +477,25 @@ export function ImportersClient({ demo = false }: { demo?: boolean }) {
   );
 }
 
+/** Apps bucketed by their source project (Dokploy nesting); flat sources stay in one unnamed group. */
+function groupApps(apps: DiscoveredApp[]): { projectName: string; apps: DiscoveredApp[] }[] {
+  const out: { projectName: string; apps: DiscoveredApp[] }[] = [];
+  for (const app of apps) {
+    const key = app.projectName ?? "";
+    const last = out[out.length - 1];
+    if (last && last.projectName === key) last.apps.push(app);
+    else out.push({ projectName: key, apps: [app] });
+  }
+  return out;
+}
+
+function kindLabel(kind: DiscoveredApp["kind"]): string {
+  if (kind === "umbrel-app") return "Umbrel app";
+  if (kind === "application") return "Swarm app";
+  if (kind === "database") return "Database";
+  return "Compose";
+}
+
 /** One row of the app checklist (step 3). */
 function AppRow({
   app,
@@ -480,9 +524,10 @@ function AppRow({
         <span className="min-w-0 flex-1">
           <span className="block truncate text-sm font-medium text-foreground">{app.name}</span>
           <span className="block truncate text-xs text-muted-foreground">
-            {app.externalId}
+            {app.appName ?? app.externalId}
             {app.domains.length > 0 ? ` · ${app.domains.join(", ")}` : ""}
           </span>
+          {app.warning ? <span className="mt-1 block text-xs text-status-warning">{app.warning}</span> : null}
         </span>
         <span className="flex shrink-0 items-center gap-1.5">
           {app.volumes.length > 0 ? (
@@ -491,7 +536,7 @@ function AppRow({
             </Badge>
           ) : null}
           <Badge variant="outline" className="font-normal text-muted-foreground">
-            {app.kind === "umbrel-app" ? "Umbrel app" : "Compose"}
+            {kindLabel(app.kind)}
           </Badge>
         </span>
       </label>
@@ -537,6 +582,16 @@ function ResultPanel({
             </li>
           ))}
         </ul>
+      ) : null}
+      {result.hints && result.hints.length > 0 ? (
+        <div className="space-y-1.5 rounded-xl border border-status-warning/40 bg-card px-4 py-3" data-testid="importer-hints">
+          {result.hints.map((hint) => (
+            <p key={hint} className="flex items-start gap-2 text-sm text-muted-foreground">
+              <Warning size={16} aria-hidden className="mt-0.5 shrink-0 text-status-warning" />
+              <span>{hint}</span>
+            </p>
+          ))}
+        </div>
       ) : null}
       {result.skipped.length > 0 ? (
         <div className="space-y-2 rounded-xl border border-status-warning/40 bg-card px-4 py-3">

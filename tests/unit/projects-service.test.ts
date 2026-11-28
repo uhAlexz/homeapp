@@ -1,7 +1,7 @@
 import { mkdtempSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { ensureDemoSeed } from "@/lib/demo/seed";
 import { createTestDb, type Db } from "@/lib/db/client";
 import { projectContainers, projects } from "@/lib/db/schema";
@@ -11,6 +11,7 @@ import {
   containerLogs,
   createProject,
   getProjectEnv,
+  invalidateStatsCache,
   loadGroups,
   putProjectEnv,
   runContainerAction,
@@ -91,6 +92,61 @@ describe("demo seed + loadGroups", () => {
     expect(groupByName(groups, "old-nextcloud").status).toBe("stopped");
     expect(groupByName(groups, "Utilities").status).toBe("running");
     expect(groupByName(groups, "Ungrouped").status).toBe("stopped");
+  });
+});
+
+describe("stats: stale-while-revalidate", () => {
+  it("cold cache does one bounded fill; stale values are served while a background refresh runs", async () => {
+    // Drain any background refresh a previous test may have left in flight.
+    await new Promise((r) => setTimeout(r, 10));
+    invalidateStatsCache();
+
+    let calls = 0;
+    const orig = client.getStats.bind(client);
+    client.getStats = async (id) => {
+      calls++;
+      return orig(id);
+    };
+
+    try {
+      // Cold cache: one bounded inline fill, so first paint already has stats.
+      const first = await loadGroups(db, client);
+      const runningCount = (await client.listContainers()).filter((c) => c.state === "running").length;
+      expect(calls).toBe(runningCount);
+      const media1 = groupByName(first.groups, "Media");
+      expect(media1.memBytes).toBeGreaterThan(0);
+      const coldFetches = calls;
+
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        // Past the 4s TTL — entries are stale but must still be served.
+        vi.setSystemTime(Date.now() + 10_000);
+        calls = 0;
+        const second = await loadGroups(db, client);
+        const media2 = groupByName(second.groups, "Media");
+        // Served the same cached numbers without blocking on fresh fetches…
+        expect(media2.memBytes).toBe(media1.memBytes);
+        expect(media2.cpuPercent).toBe(media1.cpuPercent);
+        // …while a background revalidation was kicked off (its first batch of
+        // getStats calls has already been issued).
+        expect(calls).toBeGreaterThan(0);
+
+        // Let the refresh settle, then a third call is a fresh cache hit.
+        await vi.advanceTimersByTimeAsync(0);
+        vi.useRealTimers();
+        await new Promise((r) => setTimeout(r, 10));
+        calls = 0;
+        const third = await loadGroups(db, client);
+        expect(groupByName(third.groups, "Media").containers.length).toBeGreaterThan(0);
+        expect(calls).toBe(0);
+      } finally {
+        vi.useRealTimers();
+      }
+      expect(coldFetches).toBe(runningCount);
+    } finally {
+      client.getStats = orig;
+      invalidateStatsCache();
+    }
   });
 });
 

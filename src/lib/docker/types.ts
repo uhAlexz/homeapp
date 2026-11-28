@@ -117,6 +117,8 @@ export interface ContainerInspectInfo {
   id: string;
   name: string;
   mounts: ContainerMount[];
+  /** `Config.Env` reduced to a KEY → value map (may contain secrets — server-side only). */
+  env?: Record<string, string>;
 }
 
 export interface DockerClient {
@@ -134,7 +136,18 @@ export interface DockerClient {
   removeContainer(id: string): Promise<void>;
   removeImage(id: string): Promise<void>;
   removeVolume(name: string): Promise<void>;
-  pruneBuildCache(ids: string[]): Promise<{ reclaimedBytes: number }>;
+  /**
+   * Prune the given build cache records. Reports a per-id outcome so cleanup
+   * can mark individual items failed; throws only on whole-operation errors
+   * (daemon unreachable, 5xx).
+   */
+  pruneBuildCache(ids: string[]): Promise<BuildCachePruneResult>;
+}
+
+export interface BuildCachePruneResult {
+  reclaimedBytes: number;
+  /** Per requested id, deduplicated; `ok: false` carries the daemon's message. */
+  results: { id: string; ok: boolean; error?: string }[];
 }
 
 export type ProjectKind = "compose" | "folder";
