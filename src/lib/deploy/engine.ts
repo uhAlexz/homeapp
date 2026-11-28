@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { and, eq, inArray } from "drizzle-orm";
+import { toHostPath } from "@/lib/backups/config";
 import { getComposeRunner } from "@/lib/compose";
 import {
   ComposeRunError,
@@ -490,7 +491,13 @@ async function runJob(job: Job): Promise<void> {
       .where(eq(deployments.id, job.id));
 
     const target: ComposeTarget | null = stack.composePath
-      ? { composeProject: stack.composeProject, composePath: stack.composePath }
+      ? {
+          composeProject: stack.composeProject,
+          composePath: stack.composePath,
+          // Managed stacks: bind sources must resolve on the daemon host, not
+          // inside Home's container — pass the host-side stack dir.
+          ...(stack.managed ? { projectDirectory: toHostPath(path.dirname(stack.composePath)) } : {}),
+        }
       : null;
     const ctx: DeployContext = {
       deploymentId: job.id,

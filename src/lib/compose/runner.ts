@@ -8,6 +8,13 @@ export interface ComposeTarget {
   composeProject: string;
   /** Absolute path to the compose file (`-f`); its directory is the project directory. */
   composePath: string;
+  /**
+   * `--project-directory` override — the HOST-side stack dir for managed
+   * stacks when Home runs in a container. Relative bind sources (`./data`)
+   * resolve against the project dir on the daemon host, so without this
+   * they'd land in a phantom dir the container can't see.
+   */
+  projectDirectory?: string;
 }
 
 export interface ComposeLogLine {

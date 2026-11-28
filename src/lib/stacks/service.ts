@@ -3,6 +3,7 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
+import { toHostPath } from "@/lib/backups/config";
 import { getComposeRunner } from "@/lib/compose";
 import { parseCompose, normalizeComposeProjectName, type ComposeModel } from "@/lib/compose/parse";
 import { ComposeRunError, type ComposeRunner, type ComposeError } from "@/lib/compose/runner";
@@ -797,7 +798,11 @@ export async function deleteStack(
     const runner = deps.runner ?? getComposeRunner();
     try {
       await runner.down(
-        { composeProject: stack.composeProject, composePath: stack.composePath },
+        {
+          composeProject: stack.composeProject,
+          composePath: stack.composePath,
+          ...(stack.managed ? { projectDirectory: toHostPath(path.dirname(stack.composePath)) } : {}),
+        },
         { volumes: opts.removeVolumes === true, signal: AbortSignal.timeout(5 * 60_000) },
       );
     } catch (err) {

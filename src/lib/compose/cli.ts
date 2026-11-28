@@ -151,7 +151,7 @@ export class CliComposeRunner implements ComposeRunner {
 
   /** Build the argv for a compose subcommand. Exported for tests via `buildArgs`. */
   buildArgs(bin: ComposeBinary, target: ComposeTarget, sub: string[]): string[] {
-    const dir = path.dirname(target.composePath);
+    const dir = target.projectDirectory ?? path.dirname(target.composePath);
     return [
       ...bin.prefix,
       "--ansi",
