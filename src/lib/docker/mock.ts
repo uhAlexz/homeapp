@@ -73,6 +73,7 @@ export interface MockComposeResult {
 interface MockImage {
   id: string;
   repoTags: string[];
+  repoDigests: string[];
   size: number;
   sharedSize: number;
   createdAt: number;
@@ -102,6 +103,13 @@ interface ContainerSeed {
 }
 
 const sha = (seed: string) => `sha256:${createHash("sha256").update(seed).digest("hex")}`;
+
+/** `repo` part of a `repo:tag` reference, for `<repo>@sha256:…` digest entries. */
+const digestNameFor = (tag: string): string => {
+  const slash = tag.lastIndexOf("/");
+  const colon = tag.lastIndexOf(":");
+  return colon > slash ? tag.slice(0, colon) : tag;
+};
 
 const IMAGE_SEEDS: [string, number, number, number][] = [
   ["jellyfin/jellyfin:10.9.11", 1_482_300_000, 74_800_000, 40],
@@ -319,11 +327,12 @@ export class MockDockerClient implements DockerClient {
     const now = opts.now ?? Date.now();
     for (const [tag, size, sharedSize, ageDays] of IMAGE_SEEDS) {
       const id = sha(tag);
-      this.images.set(id, { id, repoTags: [tag], size, sharedSize, createdAt: BASE - ageDays * DAY });
+      const digest = `${digestNameFor(tag)}@${id}`;
+      this.images.set(id, { id, repoTags: [tag], repoDigests: [digest], size, sharedSize, createdAt: BASE - ageDays * DAY });
     }
     for (const [seed, size, sharedSize, ageDays] of DANGLING_SEEDS) {
       const id = sha(seed);
-      this.images.set(id, { id, repoTags: [], size, sharedSize, createdAt: BASE - ageDays * DAY });
+      this.images.set(id, { id, repoTags: [], repoDigests: [], size, sharedSize, createdAt: BASE - ageDays * DAY });
     }
     for (const s of CONTAINER_SEEDS) {
       const id = `c-${s.name}`;
@@ -438,6 +447,7 @@ export class MockDockerClient implements DockerClient {
     this.images.set(id, {
       id,
       repoTags: [tag],
+      repoDigests: [`${digestNameFor(tag)}@${id}`],
       size: 40 * MB + (seed % 900) * MB,
       sharedSize: 0,
       createdAt: Date.now() - (seed % 60) * DAY,
@@ -713,6 +723,7 @@ export class MockDockerClient implements DockerClient {
     const images: ImageInfo[] = [...this.images.values()].map((img) => ({
       ...img,
       repoTags: [...img.repoTags],
+      repoDigests: [...img.repoDigests],
       containers: containers.filter((c) => c.imageId === img.id).length,
     }));
     const volumes: VolumeInfo[] = [...this.volumes.values()].map((v) => ({

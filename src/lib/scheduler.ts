@@ -12,6 +12,7 @@ import { getDocker, type DockerClient } from "@/lib/docker";
 import type { ContainerSummary } from "@/lib/docker/types";
 import { ServiceError } from "@/lib/errors";
 import { formatBytes } from "@/lib/format";
+import { notify } from "@/lib/notifications/service";
 import {
   parseScheduleConfig,
   type BackupScheduleConfig,
@@ -283,7 +284,31 @@ export async function runSchedule(
   const finishedAt = deps.now?.() ?? new Date();
   await db.update(scheduleRuns).set({ status, finishedAt, output, error }).where(eq(scheduleRuns.id, runId));
   await db.update(schedules).set({ lastRunAt: startedAt, lastStatus: status }).where(eq(schedules.id, s.id));
+  if (status === "failed") void notifyScheduleFailed(db, s, error);
   return { runId, status };
+}
+
+/** Fire-and-forget event on a failed run. Never lets a dead channel break the scheduler. */
+async function notifyScheduleFailed(db: Db, s: Schedule, error: string | null): Promise<void> {
+  try {
+    let slug: string | null = null;
+    let projectId = s.projectId;
+    if (!projectId && s.stackId) {
+      const st = await db.select({ projectId: stacks.projectId }).from(stacks).where(eq(stacks.id, s.stackId)).limit(1);
+      projectId = st[0]?.projectId ?? null;
+    }
+    if (projectId) {
+      const p = await db.select({ slug: projects.slug }).from(projects).where(eq(projects.id, projectId)).limit(1);
+      slug = p[0]?.slug ?? null;
+    }
+    await notify(db, "schedule.failed", `Schedule "${s.name}" failed`, {
+      body: error,
+      target: s.name,
+      href: slug ? `/projects/${slug}/schedules` : null,
+    });
+  } catch (err) {
+    console.error("schedule notification failed", err);
+  }
 }
 
 /**

@@ -12,6 +12,7 @@ import {
 import { dataDir, getDb, type Db } from "@/lib/db/client";
 import {
   deployments,
+  projects,
   stacks,
   type Deployment,
   type DeploymentStatus,
@@ -20,6 +21,7 @@ import {
 } from "@/lib/db/schema";
 import { ServiceError } from "@/lib/errors";
 import { gitSteps } from "@/lib/git/steps";
+import { notify } from "@/lib/notifications/service";
 
 /**
  * Deployment engine: an in-process queue (on globalThis so dev HMR and route
@@ -380,11 +382,41 @@ async function finish(job: Job, status: DeploymentStatus, patch: Partial<Deploym
   return row;
 }
 
+/** Fire-and-forget event on terminal deploy status. Never lets a dead channel break the run. */
+async function notifyDeployment(
+  db: Db,
+  stack: Stack | null,
+  status: "success" | "failed",
+  info?: DeploymentErrorInfo | null,
+): Promise<void> {
+  try {
+    const stackName = stack?.name ?? "a stack";
+    let href: string | null = null;
+    if (stack) {
+      const rows = await db
+        .select({ slug: projects.slug })
+        .from(projects)
+        .where(eq(projects.id, stack.projectId))
+        .limit(1);
+      if (rows[0]) href = `/projects/${rows[0].slug}/deployments`;
+    }
+    await notify(
+      db,
+      status === "success" ? "deployment.success" : "deployment.failed",
+      status === "success" ? `Deployed ${stackName}` : `Deployment of ${stackName} failed`,
+      { body: info?.message ?? null, target: stackName, href },
+    );
+  } catch (err) {
+    console.error("deployment notification failed", err);
+  }
+}
+
 async function runJob(job: Job): Promise<void> {
   const log = (text: string, stream: DeployLogLine["stream"] = "system") =>
     writeLogLine(job.logFile, { ts: new Date().toISOString(), stream, text });
+  let stack: Stack | null = null;
   try {
-    const stack = await getStack(job.db, job.stackId);
+    stack = await getStack(job.db, job.stackId);
     await job.db
       .update(deployments)
       .set({ status: "running", startedAt: new Date() })
@@ -425,6 +457,7 @@ async function runJob(job: Job): Promise<void> {
     }
     log("Deployment finished successfully.");
     await finish(job, "success", { summary: job.metaSummary ?? summary ?? job.actionSummary, error: null });
+    void notifyDeployment(job.db, stack, "success");
   } catch (err) {
     if (job.controller.signal.aborted) {
       log("Deployment cancelled.");
@@ -444,6 +477,7 @@ async function runJob(job: Job): Promise<void> {
     await finish(job, "failed", { summary: "Failed", error: serializeDeploymentError(info) }).catch((e) =>
       console.error("deployment status update failed", e),
     );
+    void notifyDeployment(job.db, stack, "failed", info);
   }
 }
 

@@ -37,6 +37,7 @@ import {
 } from "./shared";
 import type { StackAction } from "./use-project-actions";
 import { StackSourceCard } from "./git/stack-source-card";
+import { StackUpdateChip } from "./stack-update-chip";
 
 export function StackCard({
   stack,
@@ -123,7 +124,15 @@ export function StackCard({
               <Badge variant="outline" className="shrink-0 font-normal text-muted-foreground" title="Home only sees this stack's containers">
                 No compose file
               </Badge>
-            ) : null}
+            ) : (
+              <StackUpdateChip
+                stackId={stack.id}
+                stackName={stack.name}
+                disabled={!!reasons.redeploy}
+                pending={stackPending === "redeploy"}
+                onUpdate={() => onStackAction(stack, "redeploy")}
+              />
+            )}
           </div>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
             <span className="tabular-nums">{runningText(summary?.runningCount ?? 0, summary?.containerCount ?? containers.length)}</span>

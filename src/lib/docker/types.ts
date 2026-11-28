@@ -1,3 +1,5 @@
+import type { DomainProvider, DomainStatus } from "@/lib/domains/types";
+
 export type ContainerState =
   | "running"
   | "exited"
@@ -49,6 +51,8 @@ export interface LogLine {
 export interface ImageInfo {
   id: string;
   repoTags: string[];
+  /** `repo@sha256:…` entries the engine recorded for this image (update checks). */
+  repoDigests?: string[];
   size: number;
   sharedSize: number;
   containers: number;
@@ -170,6 +174,18 @@ export interface DeploymentBrief {
 
 export type GroupStatus = "running" | "stopped" | "partial" | "degraded" | "empty";
 
+/**
+ * A stack's public address, reduced to what the home grid needs to open the app.
+ * (The full admin view is DomainView in lib/domains/types.)
+ */
+export interface GroupDomain {
+  provider: DomainProvider;
+  hostname: string | null;
+  hostPort: number | null;
+  path: string | null;
+  status: DomainStatus;
+}
+
 export interface StackSummary {
   id: string;
   name: string;
@@ -201,6 +217,8 @@ export interface ProjectGroup {
   composePath: string | null;
   /** v3: stacks of a registered project (empty for auto/ungrouped). */
   stacks: StackSummary[];
+  /** Domains pointing at this project's stacks (empty for auto/ungrouped). */
+  domains?: GroupDomain[];
   icon: string | null;
   /** Stored project description; null for auto/ungrouped groups or when unset. */
   description: string | null;

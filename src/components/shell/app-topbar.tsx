@@ -16,6 +16,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
 import { Search } from "@/components/icons";
+import { NotificationsBell } from "@/components/shell/notifications-bell";
 import { useCommandMenu } from "@/components/command-menu";
 import { useModKey } from "@/components/shell/use-mod-key";
 import { useBreadcrumbOverride } from "@/components/shell/breadcrumbs";
@@ -62,6 +63,7 @@ export function AppTopbar() {
           </BreadcrumbList>
         </Breadcrumb>
       </div>
+      <NotificationsBell />
       <Button
         variant="outline"
         size="sm"

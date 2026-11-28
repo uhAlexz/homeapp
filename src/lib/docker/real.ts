@@ -234,6 +234,7 @@ export class RealDockerClient implements DockerClient {
       images: (df.Images ?? []).map((i: any) => ({
         id: i.Id,
         repoTags: (i.RepoTags ?? []).filter((t: string) => t !== "<none>:<none>"),
+        repoDigests: (i.RepoDigests ?? []).filter((d: string) => d && d !== "<none>@<none>"),
         size: i.Size ?? 0,
         sharedSize: i.SharedSize ?? -1,
         containers: i.Containers ?? -1,

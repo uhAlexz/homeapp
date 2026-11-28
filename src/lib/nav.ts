@@ -17,6 +17,7 @@ export const SETTINGS_NAV: readonly NavLink[] = [
   { title: "General", href: "/settings" },
   { title: "Appearance", href: "/settings/appearance" },
   { title: "Integrations", href: "/settings/integrations" },
+  { title: "Notifications", href: "/settings/notifications" },
   { title: "Account", href: "/settings/account" },
   { title: "About", href: "/settings/about" },
 ];

@@ -15,12 +15,13 @@ import { applyPortBindings, ComposePortsError, isValidPort, readServicePorts, ty
 import type { ComposeRunner } from "@/lib/compose/runner";
 import { writeAudit } from "@/lib/db/audit";
 import { getDb, type Db } from "@/lib/db/client";
-import { domains, integrations, stacks, type Domain, type Integration, type Stack } from "@/lib/db/schema";
+import { domains, integrations, projects, stacks, type Domain, type Integration, type Stack } from "@/lib/db/schema";
 import { enqueueDeployment, toDeploymentView, type DeploymentView } from "@/lib/deploy/engine";
 import { getDocker, type DockerClient } from "@/lib/docker";
 import type { ContainerPort } from "@/lib/docker/types";
 import { ServiceError } from "@/lib/errors";
 import { getIntegrationSecret } from "@/lib/integrations/service";
+import { notify } from "@/lib/notifications/service";
 import { resolveProject, updateStackCompose } from "@/lib/stacks/service";
 import {
   findServeEntry,
@@ -1310,7 +1311,25 @@ export async function deleteDomain(id: string, deps: DomainDeps = {}): Promise<v
 
 async function setDomainStatus(db: Db, id: string, status: Domain["status"], lastError: string | null): Promise<Domain> {
   await db.update(domains).set({ status, lastError, updatedAt: new Date() }).where(eq(domains.id, id));
-  return (await db.select().from(domains).where(eq(domains.id, id)).limit(1))[0]!;
+  const fresh = (await db.select().from(domains).where(eq(domains.id, id)).limit(1))[0]!;
+  if (status === "error") void notifyDomainError(db, fresh).catch((err) => console.error("domain notification failed", err));
+  return fresh;
+}
+
+/** Fire-and-forget event when a check lands a domain on "error". Never blocks the check. */
+async function notifyDomainError(db: Db, row: Domain): Promise<void> {
+  const target = row.hostname ?? `${row.service}:${row.containerPort}`;
+  let href: string | null = null;
+  const stack = await getStack(db, row.stackId).catch(() => null);
+  if (stack) {
+    const p = await db.select({ slug: projects.slug }).from(projects).where(eq(projects.id, stack.projectId)).limit(1);
+    if (p[0]) href = `/projects/${p[0].slug}/domains`;
+  }
+  await notify(db, "domain.error", `Domain ${target} has a problem`, {
+    body: row.lastError,
+    target,
+    href,
+  });
 }
 
 /** Re-verify a domain against reality; updates status + lastError. */

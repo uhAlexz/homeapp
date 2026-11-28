@@ -9,6 +9,7 @@ import { backups, deployments, projects, stacks, type Backup, type Project, type
 import { getDocker, type DockerClient } from "@/lib/docker";
 import type { ContainerSummary, EphemeralMount } from "@/lib/docker/types";
 import { ServiceError } from "@/lib/errors";
+import { notify } from "@/lib/notifications/service";
 import { backupConfig, HELPER_BACKUP_MOUNT, type BackupConfig } from "./config";
 import { buildTar, type TarEntryInput } from "./tar";
 import {
@@ -517,6 +518,29 @@ async function finishBackup(db: Db, id: string, status: "success" | "failed", pa
   };
 }
 
+/** Fire-and-forget event on terminal backup status. Never lets a dead channel break the run. */
+async function notifyBackup(
+  input: RunBackupInput,
+  status: "success" | "failed",
+  info: BackupErrorInfo | null,
+  db: Db,
+): Promise<void> {
+  try {
+    await notify(
+      db,
+      status === "success" ? "backup.success" : "backup.failed",
+      status === "success" ? `Backed up ${input.stack.name}` : `Backup of ${input.stack.name} failed`,
+      {
+        body: info?.message ?? null,
+        target: `${input.project.slug}/${input.stack.slug}`,
+        href: `/projects/${input.project.slug}/backups`,
+      },
+    );
+  } catch (err) {
+    console.error("backup notification failed", err);
+  }
+}
+
 async function failBackup(db: Db, p: PreparedBackup, err: unknown): Promise<void> {
   const info = toBackupErrorInfo(err);
   await fs.rm(p.archiveAbs, { force: true }).catch(() => undefined);
@@ -607,9 +631,12 @@ async function executeBackup(p: PreparedBackup, input: RunBackupInput, resolved:
     setProgress(id, "Finishing");
     const stat = await fs.stat(p.archiveAbs);
     await finishBackup(db, id, "success", { bytes: stat.size, error: null });
+    void notifyBackup(input, "success", null, db);
   } catch (err) {
     for (const u of stopped) await docker.start(u.id).catch(() => undefined);
+    const info = toBackupErrorInfo(err);
     await failBackup(db, p, err);
+    void notifyBackup(input, "failed", info, db);
   } finally {
     state().progress.delete(id);
   }
