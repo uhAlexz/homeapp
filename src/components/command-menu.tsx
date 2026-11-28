@@ -233,7 +233,9 @@ function CommandMenu({
                 >
                   {mod ? <ModuleIcon icon={mod.icon} /> : null}
                   <span>{link.title}</span>
-                  <CommandShortcut className="tracking-normal">Soon</CommandShortcut>
+                  {link.status === "coming-soon" ? (
+                    <CommandShortcut className="tracking-normal">Soon</CommandShortcut>
+                  ) : null}
                 </CommandItem>
               );
             })}

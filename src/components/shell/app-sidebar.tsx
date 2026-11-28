@@ -187,7 +187,7 @@ export function AppSidebar({
                     }
                     pathname={pathname}
                     onNavigate={closeMobile}
-                    badge="Soon"
+                    badge={link.status === "coming-soon" ? "Soon" : undefined}
                   />
                 );
               })}

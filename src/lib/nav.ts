@@ -1,9 +1,11 @@
-import { modules } from "@/lib/adapters/registry";
+import { modules, type ModuleStatus } from "@/lib/adapters/registry";
 
 /** Single source of truth for management-shell navigation and breadcrumbs. */
 export interface NavLink {
   title: string;
   href: string;
+  /** Module registry status; only set on MODULE_NAV entries. */
+  status?: ModuleStatus;
 }
 
 export const HOME_NAV: readonly NavLink[] = [
@@ -25,6 +27,7 @@ export const SETTINGS_NAV: readonly NavLink[] = [
 export const MODULE_NAV: readonly NavLink[] = modules.map((m) => ({
   title: m.name,
   href: `/modules/${m.slug}`,
+  status: m.status,
 }));
 
 /**

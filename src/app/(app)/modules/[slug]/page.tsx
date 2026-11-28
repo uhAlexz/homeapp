@@ -56,7 +56,9 @@ export async function generateMetadata({ params }: ModulePageProps) {
 export default async function ModulePage({ params }: ModulePageProps) {
   const { slug } = await params;
   const mod = getModule(slug);
-  if (!mod) notFound();
+  // This route is the coming-soon placeholder; available modules have their
+  // own routes under /modules/<slug> that win over this catch-all.
+  if (!mod || mod.status !== "coming-soon") notFound();
 
   const planned = PLANNED[mod.slug] ?? [mod.description];
 
