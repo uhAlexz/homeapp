@@ -56,3 +56,25 @@ export function backupConfig(opts: { dataDir?: string; backupDir?: string } = {}
 export function describeTarget(t: BackupTarget): string {
   return t.type === "volume" ? `Docker volume ${t.source}` : `host folder ${t.source}`;
 }
+
+/**
+ * The host path backing HOME_DATA_DIR. When Home itself runs in a container,
+ * paths under /data only exist inside that container — helper containers must
+ * bind-mount the host path instead. Set HOME_HOST_DATA_DIR to the host-side
+ * path of the data dir (defaults to dataDir for direct host/dev installs).
+ */
+export function hostDataDir(): string {
+  const data = process.env.HOME_DATA_DIR ?? "./data";
+  return (process.env.HOME_HOST_DATA_DIR ?? "").trim() || data;
+}
+
+/** Translate an absolute path inside the data dir to the host-side path for helper mounts. */
+export function toHostPath(absPath: string): string {
+  const data = path.resolve(/*turbopackIgnore: true*/ process.env.HOME_DATA_DIR ?? "./data");
+  const host = path.resolve(/*turbopackIgnore: true*/ hostDataDir());
+  if (host === data) return absPath;
+  const resolved = path.resolve(/*turbopackIgnore: true*/ absPath);
+  if (resolved === data) return host;
+  if (resolved.startsWith(data + path.sep)) return path.join(host, resolved.slice(data.length + 1));
+  return resolved;
+}

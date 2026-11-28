@@ -10,7 +10,7 @@ import { getDocker, type DockerClient } from "@/lib/docker";
 import type { ContainerSummary, EphemeralMount } from "@/lib/docker/types";
 import { ServiceError } from "@/lib/errors";
 import { notify } from "@/lib/notifications/service";
-import { backupConfig, HELPER_BACKUP_MOUNT, type BackupConfig } from "./config";
+import { backupConfig, HELPER_BACKUP_MOUNT, toHostPath, type BackupConfig } from "./config";
 import { buildTar, type TarEntryInput } from "./tar";
 import {
   BACKUP_ERROR_CODES,
@@ -660,10 +660,10 @@ async function archiveViaHelper(
   }));
   if (input.includeFiles) {
     if (collected.dir) {
-      mounts.push({ source: collected.dir, target: `${STAGING}/files`, type: "bind", readOnly: true });
+      mounts.push({ source: toHostPath(collected.dir), target: `${STAGING}/files`, type: "bind", readOnly: true });
     } else {
       for (const f of collected.list) {
-        mounts.push({ source: f.abs, target: `${STAGING}/${f.rel}`, type: "bind", readOnly: true });
+        mounts.push({ source: toHostPath(f.abs), target: `${STAGING}/${f.rel}`, type: "bind", readOnly: true });
       }
     }
   }
@@ -831,7 +831,7 @@ async function executeRestore(backup: Backup, stack: Stack, project: Project, mo
           target: `${STAGING}/volumes/${n}`,
           type: "volume",
         }));
-        if (filesDir) mounts.push({ source: filesDir, target: `${STAGING}/files`, type: "bind" });
+        if (filesDir) mounts.push({ source: toHostPath(filesDir), target: `${STAGING}/files`, type: "bind" });
         mounts.push({ source: c.target.source, target: HELPER_BACKUP_MOUNT, type: c.target.type, readOnly: true });
         const script =
           mode === "replace"

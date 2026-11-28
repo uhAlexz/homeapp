@@ -69,6 +69,10 @@ services:
       - ./data:/data                                 # database, secrets, projects, backups
     environment:
       HOME_DATA_DIR: /data
+      # The host path backing /data — helpers (backups, file manager) bind-mount
+      # host paths, so this must match the ./data bind mount above.
+      HOME_HOST_DATA_DIR: $INSTALL_DIR/data
+      HOME_BACKUP_VOLUME: $INSTALL_DIR/data/backups
       # HOME_SECRET_KEY: ""                        # base64 of 32 bytes (optional — auto-generated)
       # HOME_MCP_TOKEN: ""                         # bearer token for the MCP API
     healthcheck:

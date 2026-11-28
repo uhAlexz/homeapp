@@ -17,6 +17,9 @@ SQLite (better-sqlite3) + Drizzle, dockerode, Vitest, Playwright.
 - `DOCKER_SOCKET` (default `/var/run/docker.sock`; on Windows fall back to `//./pipe/docker_engine`).
 - `HOME_SECURE_COOKIES=true` — force `Secure` on cookies (otherwise inferred from `x-forwarded-proto`/https).
 - `HOME_SECRET_KEY` — base64 of 32 bytes for secrets at rest; otherwise `HOME_DATA_DIR/secret.key` is generated (back it up).
+- `HOME_HOST_DATA_DIR` — host path backing `HOME_DATA_DIR` when Home runs in a container (helpers bind-mount
+  host paths; defaults to `HOME_DATA_DIR`). `HOME_BACKUP_VOLUME`/`HOME_BACKUP_DIR`/`HOME_BACKUP_IMAGE` — backup target
+  (named volume or absolute host path), archive dir, helper image.
 - `HOME_SCHEDULER=off` — don't start the in-process scheduler. `HOME_TEMPLATES_OFFLINE=true` — bundled template snapshot only.
 - Foundation v3 modules: `src/lib/{secrets,errors,scheduler,startup}.ts`, `compose/` (parse, runner, cli, mock, errors),
   `deploy/engine.ts`, `stacks/service.ts`, `templates/` (catalog, variables, snapshot — refresh with
