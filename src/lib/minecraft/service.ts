@@ -361,8 +361,10 @@ interface ServerListing {
   mods: Set<string>;
 }
 
+// Always exit 0 — a server without a mods dir would otherwise make the last
+// `ls` fail and discard a perfectly good listing.
 const probeScript = (dir: string) =>
-  `[ -d "${dir}" ] || exit 0; ls -A "${dir}"; echo "@@"; ls -A "${dir}/config" 2>/dev/null; echo "@@"; ls -A "${dir}/mods" 2>/dev/null`;
+  `[ -d "${dir}" ] || exit 0; ls -A "${dir}"; echo "@@"; ls -A "${dir}/config" 2>/dev/null; echo "@@"; ls -A "${dir}/mods" 2>/dev/null; exit 0`;
 
 function parseListing(output: string): ServerListing {
   const toSet = (s: string | undefined) =>
