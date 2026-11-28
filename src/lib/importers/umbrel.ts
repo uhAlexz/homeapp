@@ -99,7 +99,7 @@ export class UmbrelImporter implements ImporterAdapter {
         field: "dataPath",
       });
     }
-    this.dataPath = path.resolve(raw);
+    this.dataPath = path.resolve(/* turbopackIgnore: true */ raw);
   }
 
   async healthCheck(_ctx?: AdapterContext): Promise<AdapterHealth> {
