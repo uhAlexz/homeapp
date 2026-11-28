@@ -21,5 +21,11 @@ export async function startHome(): Promise<void> {
     } catch (err) {
       console.error("home: scheduler failed to start", err);
     }
+    try {
+      const { startGitPoller } = await import("@/lib/git/poller");
+      startGitPoller();
+    } catch (err) {
+      console.error("home: git poller failed to start", err);
+    }
   }
 }

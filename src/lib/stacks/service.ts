@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { and, asc, desc, eq, inArray } from "drizzle-orm";
@@ -23,6 +23,10 @@ import { ServiceError } from "@/lib/errors";
 import { isDeploymentActive, toDeploymentView, type DeploymentView } from "@/lib/deploy/engine";
 import { parseEnv, updateEnvText, validateEnvKey, type EnvEntry } from "@/lib/projects/env-file";
 import { inspectComposeFile, loadGroups, slugify, uniqueSlug } from "@/lib/projects/service";
+import { checkoutStackRepo, envPathFor } from "@/lib/git/checkout";
+import { getGitProvider, type GitProvider } from "@/lib/git/providers";
+import { getIntegrationSecret } from "@/lib/integrations/service";
+import { encryptSecret } from "@/lib/secrets";
 
 /**
  * Stacks = compose projects inside a Home project. Managed stacks
@@ -42,6 +46,15 @@ export interface StackDeps {
   docker?: DockerClient | null;
   runner?: ComposeRunner;
   userId?: string | null;
+  /** Git provider overrides (tests / demo). */
+  git?: GitDeps;
+}
+
+export interface GitDeps {
+  /** Skip provider resolution entirely. */
+  provider?: GitProvider;
+  fetch?: typeof fetch;
+  demo?: boolean;
 }
 
 export function managedRoot(root: string = dataDir()): string {
@@ -324,6 +337,26 @@ export const createStackSchema = z.discriminatedUnion("source", [
     composePath: z.string().trim().min(1).max(4096).optional(),
     composeProject: z.string().trim().regex(/^[a-z0-9][a-z0-9_-]{0,99}$/, "Invalid compose project name.").optional(),
   }),
+  z.object({
+    source: z.literal("git"),
+    name: stackName.optional(),
+    integrationId: z.string().trim().min(1).max(100),
+    repo: z.string().trim().regex(/^[^\s/]+\/[^\s/]+$/, "Use the owner/repo form.").max(300),
+    branch: z.string().trim().min(1).max(200),
+    /** Repo-root-relative path of the compose file (posix separators). */
+    composeFile: z
+      .string()
+      .trim()
+      .min(1, "Pick the compose file.")
+      .max(300)
+      .refine((p) => !p.startsWith("/") && !p.split("/").some((s) => s === ".." || s === ""), "Use a path inside the repo, like compose.yaml."),
+    env: z.union([z.string().max(MAX_ENV_BYTES), z.array(z.object({ key: z.string().min(1).max(256), value: z.string().max(8192) })).max(500)]).optional(),
+    /** Redeploy automatically on webhook pushes. Default true. */
+    autoDeploy: z.boolean().optional(),
+    /** Poll the remote head every N minutes. 0/null = off. */
+    pollIntervalMin: z.number().int().min(0).max(1440).nullish(),
+    deploy: z.boolean().optional(),
+  }),
 ]);
 
 export type CreateStackInput = z.infer<typeof createStackSchema>;
@@ -345,6 +378,10 @@ export async function createStack(projectIdOrSlug: string, input: CreateStackInp
   const project = await resolveProject(projectIdOrSlug, db);
   const docker = deps.docker === undefined ? safeDocker() : deps.docker;
   const now = new Date();
+
+  if (input.source === "git") {
+    return createGitStack(project, input, deps, db, docker, now);
+  }
 
   if (input.source === "local") {
     let composePath: string | null = null;
@@ -429,6 +466,148 @@ export async function createStack(projectIdOrSlug: string, input: CreateStackInp
       target: `${project.name}/${stack.name}`,
       // Env keys only: values may be secrets.
       details: { id: stack.id, source: stack.source, composeProject, templateId: stack.templateId, envKeys: parseEnv(envText).map((e) => e.key) },
+    },
+    db,
+  );
+  return stack;
+}
+
+/**
+ * Git-sourced stack: validates the repo/branch/compose file through the
+ * provider, clones into `<dir>/src` (composePath = `<dir>/src/<composeFile>`),
+ * writes `.env` inside the checkout (kept untracked + preserved across
+ * checkouts), and generates a webhook secret. When HOME_PUBLIC_URL is set the
+ * provider webhook is registered up front; a failure aborts the create.
+ */
+async function createGitStack(
+  project: Project,
+  input: Extract<CreateStackInput, { source: "git" }>,
+  deps: StackDeps,
+  db: Db,
+  docker: DockerClient | null,
+  now: Date,
+): Promise<Stack> {
+  let provider: GitProvider;
+  let token: string | null = null;
+  if (deps.git?.provider) {
+    provider = deps.git.provider;
+  } else {
+    const secret = await getIntegrationSecret(input.integrationId, db);
+    token = secret.token;
+    provider = await getGitProvider(secret.integration, token, { fetch: deps.git?.fetch, demo: deps.git?.demo });
+  }
+
+  const repo = await provider.getRepository(input.repo);
+  try {
+    await provider.getLatestCommit(input.repo, input.branch);
+  } catch (err) {
+    if (err instanceof ServiceError && err.status === 404) {
+      throw new ServiceError(400, `The branch "${input.branch}" does not exist on ${input.repo}.`, {
+        code: "branch_not_found",
+        field: "branch",
+        hint: "Pick a branch that exists on the repository.",
+      });
+    }
+    throw err;
+  }
+  let file;
+  try {
+    file = await provider.getFile(input.repo, input.composeFile, input.branch);
+  } catch (err) {
+    if (err instanceof ServiceError && err.status === 404) {
+      throw new ServiceError(400, `${input.composeFile} was not found on ${input.repo}@${input.branch}.`, {
+        code: "compose_not_found",
+        field: "composeFile",
+        hint: "Pick a compose file that exists on that branch.",
+      });
+    }
+    throw err;
+  }
+  const envText = envToText(input.env);
+  const v = validateComposeText(file.content, envText);
+  if (!v.ok) {
+    throw new ServiceError(400, `${input.composeFile} is not a valid compose file: ${v.error!.message}`, {
+      code: v.error!.code,
+      hint: v.error!.hint ?? "Fix the file in the repo, or pick another one.",
+      field: "composeFile",
+    });
+  }
+
+  const name = input.name ?? repo.name;
+  const slug = await uniqueStackSlug(db, project.id, name);
+  const composeProject = await deriveComposeProject(db, project, slug, docker);
+  const dir = managedStackDir(project.slug, slug, deps.dataDir);
+  const stackId = randomUUID();
+
+  await fs.mkdir(dir, { recursive: true });
+  const result = await checkoutStackRepo({
+    stackDir: dir,
+    composeFile: input.composeFile,
+    cloneUrl: repo.cloneUrl,
+    branch: input.branch,
+    token,
+    kind: provider.kind,
+    repoFullName: input.repo,
+    demo: provider.demo === true,
+  });
+  await writeAtomic(envPathFor(dir, input.composeFile), envText, { mode: 0o600 });
+
+  const webhookSecret = randomBytes(32).toString("hex");
+  const publicUrl = process.env.HOME_PUBLIC_URL?.replace(/\/+$/, "");
+  if (publicUrl) {
+    try {
+      await provider.createWebhook(input.repo, {
+        url: `${publicUrl}/api/webhooks/git/${stackId}`,
+        events: ["push"],
+        secret: webhookSecret,
+      });
+    } catch (err) {
+      await fs.rm(dir, { recursive: true, force: true }).catch(() => undefined);
+      const msg = err instanceof Error ? err.message : String(err);
+      throw new ServiceError(502, `Home couldn't create the webhook on ${provider.displayName}: ${msg}`, {
+        code: "webhook_failed",
+        hint: "Check that the token can manage webhooks on this repository — or remove HOME_PUBLIC_URL and set the hook up yourself after the stack exists (the URL and secret are on the stack's Git card).",
+      });
+    }
+  }
+
+  const stack: Stack = {
+    id: stackId,
+    projectId: project.id,
+    name,
+    slug,
+    composeProject,
+    source: "git",
+    composePath: result.composePath,
+    managed: true,
+    templateId: null,
+    git: {
+      integrationId: input.integrationId,
+      repo: input.repo,
+      branch: input.branch,
+      composeFile: input.composeFile,
+      autoDeploy: input.autoDeploy !== false,
+      pollIntervalMin: input.pollIntervalMin ? input.pollIntervalMin : null,
+      webhookSecretEnc: encryptSecret(webhookSecret),
+      lastCommitSha: result.sha,
+      lastCheckedAt: null,
+    },
+    createdAt: now,
+    updatedAt: now,
+  };
+  try {
+    await db.insert(stacks).values(stack);
+  } catch (err) {
+    await fs.rm(dir, { recursive: true, force: true }).catch(() => undefined);
+    throw err;
+  }
+  await db.update(projects).set({ kind: "compose", updatedAt: now }).where(eq(projects.id, project.id));
+  await writeAudit(
+    {
+      userId: deps.userId ?? null,
+      action: "stack.create",
+      target: `${project.name}/${stack.name}`,
+      details: { id: stack.id, source: "git", composeProject, repo: input.repo, branch: input.branch, composeFile: input.composeFile, envKeys: parseEnv(envText).map((e) => e.key) },
     },
     db,
   );

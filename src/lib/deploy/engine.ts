@@ -19,6 +19,7 @@ import {
   type Stack,
 } from "@/lib/db/schema";
 import { ServiceError } from "@/lib/errors";
+import { gitSteps } from "@/lib/git/steps";
 
 /**
  * Deployment engine: an in-process queue (on globalThis so dev HMR and route
@@ -200,7 +201,7 @@ function parseLogLine(raw: string): DeployLogLine {
 // Default steps
 // ---------------------------------------------------------------------------
 
-const validateStep: DeployStep = {
+export const validateStep: DeployStep = {
   name: "Validate compose file",
   async run(ctx) {
     const res = await ctx.runner.config(ctx.requireTarget(), ctx.runOpts);
@@ -209,7 +210,7 @@ const validateStep: DeployStep = {
   },
 };
 
-const pullStep: DeployStep = {
+export const pullStep: DeployStep = {
   name: "Pull images",
   async run(ctx) {
     await ctx.runner.pull(ctx.requireTarget(), ctx.runOpts);
@@ -217,7 +218,7 @@ const pullStep: DeployStep = {
   },
 };
 
-const upStep: DeployStep = {
+export const upStep: DeployStep = {
   name: "Start containers",
   async run(ctx) {
     await ctx.runner.up(ctx.requireTarget(), { ...ctx.runOpts, removeOrphans: true });
@@ -243,7 +244,16 @@ function downStep(removeVolumes: boolean): DeployStep {
   };
 }
 
-export function defaultSteps(stack: Pick<Stack, "managed">, action: DeployAction, opts: { removeVolumes?: boolean } = {}): DeployStep[] {
+export function defaultSteps(
+  stack: Pick<Stack, "managed" | "source">,
+  action: DeployAction,
+  opts: { removeVolumes?: boolean; db?: Db } = {},
+): DeployStep[] {
+  if (stack.source === "git" && (action === "deploy" || action === "redeploy")) {
+    // [checkout, validate, pull, up] — the checkout step also refreshes
+    // lastCommitSha + the deployment's commit fields.
+    return gitSteps(stack, { db: opts.db });
+  }
   switch (action) {
     case "deploy":
       return stack.managed ? [validateStep, pullStep, upStep] : [upStep];
@@ -289,7 +299,7 @@ export async function enqueueDeployment(input: EnqueueInput, deps: EngineDeps = 
   const runner = deps.runner ?? getComposeRunner();
   const stack = await getStack(db, input.stackId);
   const action = input.action ?? "deploy";
-  const steps = input.steps ?? defaultSteps(stack, action, { removeVolumes: input.meta?.removeVolumes });
+  const steps = input.steps ?? defaultSteps(stack, action, { removeVolumes: input.meta?.removeVolumes, db });
 
   const id = randomUUID();
   const dir = deploymentsDir(deps.dataDir);
