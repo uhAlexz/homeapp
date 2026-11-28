@@ -18,7 +18,9 @@ export async function GET() {
     headers: {
       "Content-Type": IMAGE_CONTENT_TYPES[file.kind],
       "X-Content-Type-Options": "nosniff",
-      "Cache-Control": "private, no-cache",
+      // Short cache: some surfaces use the unversioned URL, so uploads must
+      // propagate within minutes; versioned callers (?v=) get instant updates.
+      "Cache-Control": "private, max-age=300",
       ETag: `"${settings.logoFile}-${settings.updatedAt.getTime()}"`,
     },
   });

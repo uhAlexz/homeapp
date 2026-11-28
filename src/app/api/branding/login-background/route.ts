@@ -19,7 +19,8 @@ export async function GET() {
     headers: {
       "Content-Type": IMAGE_CONTENT_TYPES[file.kind],
       "X-Content-Type-Options": "nosniff",
-      "Cache-Control": "private, no-cache",
+      // Callers version the URL (?v=<filename>) — a new upload is a new URL.
+      "Cache-Control": "private, max-age=86400, immutable",
       ETag: `"${bg.file}-${settings.updatedAt.getTime()}"`,
     },
   });
