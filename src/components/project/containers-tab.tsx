@@ -16,13 +16,13 @@ import { useProjectActions } from "./use-project-actions";
 
 function parseAdd(value: string | null): AddStackStep | null {
   if (value === null) return null;
-  if (value === "editor" || value === "local") return value;
+  if (value === "editor" || value === "local" || value === "git") return value;
   return "choose";
 }
 
 /**
  * Containers tab: one card per stack (with its containers), then manually assigned containers.
- * `?add=1|editor|local` opens the add-stack dialog, `?assign=1` the assignment dialog
+ * `?add=1|editor|local|git` opens the add-stack dialog, `?assign=1` the assignment dialog
  * (both are deep-linkable from the overview's getting-started panel).
  */
 export function ContainersTab() {

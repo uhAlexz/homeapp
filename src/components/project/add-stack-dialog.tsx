@@ -40,10 +40,11 @@ import {
   useComposeValidation,
   type ComposeIssue,
 } from "./compose-editor";
+import { GitSourceForm } from "./git/git-source-form";
 import { useProject } from "./project-context";
 import { deploymentHref, ErrorCallout, projectHref } from "./shared";
 
-export type AddStackStep = "choose" | "editor" | "local";
+export type AddStackStep = "choose" | "editor" | "local" | "git";
 
 const CONTROL = "h-9 max-md:h-11";
 const FIELD = "space-y-2";
@@ -75,8 +76,8 @@ export function composeIssueFromServer(
 
 /**
  * "Add stack" dialog: pick a source, then write a compose file (validated live, server errors
- * mapped to lines) or point at an existing file. Templates go to /templates?project=<slug>;
- * Git is listed as coming soon.
+ * mapped to lines), point at an existing file, or deploy from a Git repository
+ * (GitSourceForm). Templates go to /templates?project=<slug>.
  */
 export function AddStackDialog({
   open,
@@ -166,6 +167,7 @@ function AddStackBody({
 
   if (step === "editor") return <EditorForm onBack={() => setStep("choose")} onDirtyChange={onDirtyChange} onDone={onDone} />;
   if (step === "local") return <LocalForm onBack={() => setStep("choose")} onDone={onDone} />;
+  if (step === "git") return <GitStep onBack={() => setStep("choose")} onDirtyChange={onDirtyChange} onDone={onDone} />;
 
   return (
     <div className="grid gap-5">
@@ -183,7 +185,7 @@ function AddStackBody({
           data-testid="add-stack-choice-template"
         />
         <ChoiceCard choice="local" onSelect={() => setStep("local")} data-testid="add-stack-choice-local" />
-        <ChoiceCard choice="git" data-testid="add-stack-choice-git" />
+        <ChoiceCard choice="git" onSelect={() => setStep("git")} data-testid="add-stack-choice-git" />
       </div>
       <DialogFooter>
         <Button type="button" variant="outline" className={CONTROL} onClick={onCancel}>
@@ -468,5 +470,48 @@ function LocalForm({ onBack, onDone }: { onBack: () => void; onDone: () => void 
         </Button>
       </DialogFooter>
     </form>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// From a git repository
+// ---------------------------------------------------------------------------
+
+function GitStep({
+  onBack,
+  onDirtyChange,
+  onDone,
+}: {
+  onBack: () => void;
+  onDirtyChange: (dirty: boolean) => void;
+  onDone: () => void;
+}) {
+  const { detail, refresh } = useProject();
+  const router = useRouter();
+  return (
+    <GitSourceForm
+      projectId={detail.project.id}
+      onBack={onBack}
+      onDirtyChange={onDirtyChange}
+      heading={
+        <DialogHeader>
+          <DialogTitle>Deploy from Git</DialogTitle>
+          <DialogDescription>
+            Pick a repository and a compose file inside it. Home clones the repository and can redeploy on every
+            push.
+          </DialogDescription>
+        </DialogHeader>
+      }
+      onDone={async (stack, deployment) => {
+        onDone();
+        toast.success(deployment ? `Added ${stack.name}. Deploying now.` : `Added ${stack.name}`);
+        await refresh();
+        router.push(
+          deployment
+            ? deploymentHref(detail.project.slug, deployment.id)
+            : `${projectHref(detail.project.slug, "containers")}#stack-${stack.slug}`,
+        );
+      }}
+    />
   );
 }

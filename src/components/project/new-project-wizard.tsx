@@ -17,10 +17,12 @@ import { Textarea } from "@/components/ui/textarea";
 import { apiFetch, useBeforeUnload } from "@/lib/api-client";
 import { parseCompose } from "@/lib/compose/parse";
 import type { DeploymentView } from "@/lib/deploy/engine";
+import type { StackView } from "@/lib/stacks/service";
 import { cn } from "@/lib/utils";
 import { composeIssueFromServer } from "./add-stack-dialog";
 import { ChoiceCard, radioGroupKeyDown, STACK_SOURCE_CHOICES, type StackSourceChoice } from "./choice-card";
 import { ComposeEditor, STARTER_COMPOSE, useComposeValidation, type ComposeIssue } from "./compose-editor";
+import { GitSourceForm, type GitSourceValues, type GitSubmitResult } from "./git/git-source-form";
 import { deploymentHref, ErrorCallout, projectHref } from "./shared";
 
 type Step = 1 | 2 | 3;
@@ -47,8 +49,9 @@ function looksAbsolute(p: string): boolean {
 
 /**
  * `/projects/new`: 1 Details (name, icon, description) → 2 First stack (compose editor, template,
- * existing file, Git soon, or empty) → 3 Review and deploy. Creates the project (and stack) in one
- * request where possible and lands on the live deployment log.
+ * existing file, Git, or empty) → 3 Review and deploy. Creates the project (and stack) in one
+ * request where possible and lands on the live deployment log. For Git there is no review step:
+ * GitSourceForm creates the project (once) and then the stack itself.
  */
 export function NewProjectWizard() {
   const router = useRouter();
@@ -67,6 +70,9 @@ export function NewProjectWizard() {
   const [composeIssue, setComposeIssue] = useState<ComposeIssue | null>(null);
   const [pathError, setPathError] = useState<FieldError | null>(null);
   const [formError, setFormError] = useState<FieldError | null>(null);
+  const [gitDirty, setGitDirty] = useState(false);
+  /** Project created by the git flow (kept so a failed stack-create can be retried). */
+  const gitProject = useRef<CreatedProject | null>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const nameRef = useRef<HTMLInputElement>(null);
   const shownStep = useRef<Step>(1);
@@ -78,7 +84,8 @@ export function NewProjectWizard() {
       description.trim() !== "" ||
       icon !== null ||
       compose !== STARTER_COMPOSE ||
-      composePath.trim() !== "");
+      composePath.trim() !== "" ||
+      gitDirty);
   useBeforeUnload(dirty);
 
   // Move focus to the step heading on step changes (not on first paint: the name field has autofocus).
@@ -96,6 +103,7 @@ export function NewProjectWizard() {
       return false;
     }
     if (target >= 3) {
+      if (choice === "git") return false; // git has no review step — GitSourceForm submits at step 2.
       if (choice === "editor") {
         const check = parseCompose(compose);
         if (!check.ok) {
@@ -201,6 +209,54 @@ export function NewProjectWizard() {
     router.push(href);
   }
 
+  /**
+   * GitSourceForm's submit for the wizard: create the (empty) project once, then the git stack
+   * on it. Details-field errors jump back to step 1 (`handled` so the form doesn't also report).
+   */
+  async function createFromGit(values: GitSourceValues): Promise<GitSubmitResult> {
+    const meta = {
+      name: name.trim(),
+      icon,
+      ...(description.trim() ? { description: description.trim() } : {}),
+    };
+    if (!gitProject.current) {
+      const out = await apiFetch<{ project: CreatedProject }>("/api/projects", { json: { type: "empty", ...meta } });
+      if (!out.ok) {
+        if (out.field === "name") {
+          setStep(1);
+          setNameError({ message: out.error, hint: out.hint });
+          requestAnimationFrame(() => nameRef.current?.focus());
+          return { ...out, handled: true };
+        }
+        if (out.field === "description" || out.field === "icon") {
+          setStep(1);
+          setDetailsError({ message: out.error, hint: out.hint });
+          return { ...out, handled: true };
+        }
+        return out;
+      }
+      gitProject.current = out.data.project;
+    } else {
+      // The project already exists (an earlier stack-create failed) — keep its details in sync, best effort.
+      void apiFetch(`/api/projects/${encodeURIComponent(gitProject.current.id)}`, { method: "PATCH", json: meta });
+    }
+    return apiFetch<{ stack: StackView; deployment: DeploymentView | null }>(
+      `/api/projects/${encodeURIComponent(gitProject.current.id)}/stacks`,
+      { json: { source: "git", ...values } },
+    );
+  }
+
+  function gitDone(stack: StackView, deployment: DeploymentView | null) {
+    const project = gitProject.current;
+    if (!project) return;
+    finish(
+      deployment
+        ? deploymentHref(project.slug, deployment.id)
+        : `${projectHref(project.slug, "containers")}#stack-${stack.slug}`,
+      deployment ? `Created ${project.name}. Deploying ${stack.name}.` : `Created ${project.name}`,
+    );
+  }
+
   function fail(out: { status: number; error: string; hint?: string; field?: string; code?: string; data?: unknown }) {
     setSubmitting(false);
     if (out.status === 401) return;
@@ -239,11 +295,21 @@ export function NewProjectWizard() {
         ? "Create and pick a template"
         : "Create project";
 
+  function pickChoice(c: StackSourceChoice) {
+    setChoice(c);
+    setFormError(null);
+    if (c !== "git") setGitDirty(false);
+  }
+
+  const gitFlow = step === 2 && choice === "git";
+
   const steps: { n: Step; title: string; summary: string | null }[] = [
     { n: 1, title: "Details", summary: name.trim() || null },
     { n: 2, title: "First stack", summary: step > 2 ? STACK_SOURCE_CHOICES[choice].title : null },
-    { n: 3, title: choice === "editor" && deploy ? "Review and deploy" : "Review", summary: null },
   ];
+  if (choice !== "git") {
+    steps.push({ n: 3, title: choice === "editor" && deploy ? "Review and deploy" : "Review", summary: null });
+  }
 
   return (
     <div data-testid="new-project-page">
@@ -302,6 +368,43 @@ export function NewProjectWizard() {
             </ol>
           </nav>
 
+          {gitFlow ? (
+            <div className="min-w-0 rounded-xl border border-border bg-card" data-testid="new-project-git">
+              <div className="space-y-5 p-4 sm:p-6">
+                <StepStack
+                  headingRef={headingRef}
+                  choice={choice}
+                  onChoice={pickChoice}
+                  compose={compose}
+                  onCompose={(v) => {
+                    setCompose(v);
+                    setComposeIssue(null);
+                  }}
+                  validation={composeIssue ? { ok: false, error: composeIssue } : live}
+                  composePath={composePath}
+                  onComposePath={(v) => {
+                    setComposePath(v);
+                    setPathError(null);
+                  }}
+                  pathError={pathError}
+                />
+                <GitSourceForm
+                  framed
+                  heading={
+                    <p className="text-sm text-muted-foreground">
+                      Pick a repository and a compose file inside it. Home clones the repository and can redeploy on
+                      every push.
+                    </p>
+                  }
+                  onBack={() => goTo(1)}
+                  onDone={gitDone}
+                  onDirtyChange={setGitDirty}
+                  onSubmit={createFromGit}
+                  submitLabel={(d) => (d ? "Create and deploy" : "Create project")}
+                />
+              </div>
+            </div>
+          ) : (
           <form onSubmit={onSubmit} noValidate className="min-w-0 rounded-xl border border-border bg-card">
             <div className="space-y-5 p-4 sm:p-6">
               {step === 1 ? (
@@ -327,10 +430,7 @@ export function NewProjectWizard() {
                 <StepStack
                   headingRef={headingRef}
                   choice={choice}
-                  onChoice={(c) => {
-                    setChoice(c);
-                    setFormError(null);
-                  }}
+                  onChoice={pickChoice}
                   compose={compose}
                   onCompose={(v) => {
                     setCompose(v);
@@ -389,7 +489,7 @@ export function NewProjectWizard() {
                 <Button
                   type="submit"
                   className={CONTROL}
-                  disabled={(step === 2 && choice === "git") || (step === 2 && choice === "editor" && !live.ok)}
+                  disabled={step === 2 && choice === "editor" && !live.ok}
                   data-testid="new-project-next"
                 >
                   Continue
@@ -402,6 +502,7 @@ export function NewProjectWizard() {
               )}
             </footer>
           </form>
+          )}
         </div>
       </PageBody>
     </div>

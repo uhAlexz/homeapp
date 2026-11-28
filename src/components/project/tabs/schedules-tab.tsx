@@ -1,11 +1,13 @@
 "use client";
 
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { ChevronDown, ChevronRight, Clock, Edit, More, Plus, Start, Trash } from "@/components/icons";
 import { useProject } from "@/components/project/project-context";
 import { EmptyState, Spinner } from "@/components/projects/parts";
+import { writeSearchParams } from "@/components/projects/shared";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -29,7 +31,13 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Switch } from "@/components/ui/switch";
 import { apiFetch } from "@/lib/api-client";
-import { SCHEDULE_KIND_LABEL, type ScheduleRunView, type ScheduleView } from "@/lib/schedules/types";
+import {
+  SCHEDULE_KIND_LABEL,
+  SUPPORTED_SCHEDULE_KINDS,
+  type ScheduleRunView,
+  type ScheduleView,
+  type SupportedScheduleKind,
+} from "@/lib/schedules/types";
 import { ScheduleDialog } from "./schedules-dialog";
 import { RunStatus, ScheduleRuns } from "./schedules-runs";
 import { ErrorPanel, TabBody, TabSkeleton, formatAbsolute, formatRelative, toastApiError, useApiGet, useNow } from "./tab-shared";
@@ -37,15 +45,36 @@ import { ErrorPanel, TabBody, TabSkeleton, formatAbsolute, formatRelative, toast
 const LIST_POLL_MS = 5_000;
 const IDLE_POLL_MS = 30_000;
 
+/** One-line summary of a kind's config shown under the schedule name. */
+function configSummary(s: ScheduleView): string | null {
+  const c = s.config;
+  if (!c) return null;
+  if ("volumes" in c) {
+    const parts: string[] = [c.volumes === "all" ? "All volumes" : `${c.volumes.length} ${c.volumes.length === 1 ? "volume" : "volumes"}`];
+    if (c.includeFiles) parts.push("files");
+    if (c.stopContainers) parts.push("stops containers");
+    if (c.keepLastN) parts.push(`keeps last ${c.keepLastN}`);
+    return parts.join(", ");
+  }
+  if ("command" in c) return `${c.command.length > 40 ? `${c.command.slice(0, 40)}…` : c.command} in ${c.containerName}`;
+  if ("categories" in c) return `${c.categories.length} ${c.categories.length === 1 ? "category" : "categories"}`;
+  return null;
+}
+
 export function SchedulesTab() {
   const { detail } = useProject();
   const { project } = detail;
   const stacks = detail.stacks.map((s) => ({ id: s.id, name: s.name }));
+  const containers = (detail.group?.containers ?? []).map((c) => ({ name: c.name, state: c.state }));
+  const searchParams = useSearchParams();
   const { data, error, reload } = useApiGet<{ schedules: ScheduleView[] }>(
     `/api/projects/${encodeURIComponent(project.id)}/schedules`,
   );
   const [overrides, setOverrides] = useState<Record<string, Partial<ScheduleView>>>({});
-  const [dialog, setDialog] = useState<{ open: boolean; schedule: ScheduleView | null }>({ open: false, schedule: null });
+  const [dialog, setDialog] = useState<{ open: boolean; schedule: ScheduleView | null; kind?: SupportedScheduleKind }>({
+    open: false,
+    schedule: null,
+  });
   const [confirmDelete, setConfirmDelete] = useState<ScheduleView | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
@@ -62,6 +91,20 @@ export function SchedulesTab() {
     }, anyRunning ? LIST_POLL_MS : IDLE_POLL_MS);
     return () => window.clearInterval(t);
   }, [anyRunning, reload]);
+
+  // Deep link ?new=<kind> (e.g. the Backups tab's "New schedule"): open the
+  // create dialog with that kind preselected, then clear the param.
+  const newKind = searchParams.get("new");
+  const [handledNew, setHandledNew] = useState<string | null>(null);
+  if (newKind && newKind !== handledNew) {
+    setHandledNew(newKind);
+    if ((SUPPORTED_SCHEDULE_KINDS as readonly string[]).includes(newKind)) {
+      setDialog({ open: true, schedule: null, kind: newKind as SupportedScheduleKind });
+    }
+  }
+  useEffect(() => {
+    if (newKind) writeSearchParams((p) => p.delete("new"));
+  }, [newKind]);
 
   async function refreshList() {
     await reload();
@@ -140,7 +183,7 @@ export function SchedulesTab() {
     void refreshList();
   }
 
-  const openCreate = () => setDialog({ open: true, schedule: null });
+  const openCreate = () => setDialog({ open: true, schedule: null, kind: undefined });
 
   if (error && !data) {
     return <ErrorPanel title="Couldn't load schedules" error={error} onRetry={() => void reload()} testId="schedules-error" />;
@@ -170,7 +213,7 @@ export function SchedulesTab() {
       <Card size="sm">
         <CardHeader className="border-b">
           <CardTitle>Schedules</CardTitle>
-          <CardDescription>Restart, redeploy or pull updates on a timetable. Times use each schedule&apos;s time zone.</CardDescription>
+          <CardDescription>Restart, redeploy, pull, back up, run a command or clean up on a timetable. Times use each schedule&apos;s time zone.</CardDescription>
           <CardAction>
             <Button size="sm" className="max-md:h-11" onClick={openCreate} disabled={stacks.length === 0} data-testid="schedule-create">
               <Plus size={14} aria-hidden />
@@ -196,7 +239,7 @@ export function SchedulesTab() {
             <ul className="divide-y divide-border">
               {schedules.map((s) => {
                 const isOpen = expanded.has(s.id);
-                const supported = s.kind === "restart" || s.kind === "redeploy" || s.kind === "pull";
+                const summary = configSummary(s);
                 return (
                   <li key={s.id} data-testid={`schedule-row-${s.id}`} className="py-3 first:pt-0 last:pb-0">
                     <div className="flex flex-col gap-3 md:flex-row md:items-center">
@@ -229,6 +272,7 @@ export function SchedulesTab() {
                             <span>{describeCron(s.cron)}</span>
                             <span>{s.stackId ? (s.stackName ?? "Deleted stack") : "All stacks"}</span>
                             <span>{s.timezone ?? "Server time"}</span>
+                            {summary ? <span className="max-w-72 truncate" title={summary}>{summary}</span> : null}
                           </div>
                         </div>
                       </div>
@@ -268,8 +312,8 @@ export function SchedulesTab() {
                           variant="outline"
                           size="sm"
                           className="max-md:h-11"
-                          disabled={busy[s.id] === "run" || s.running || !supported}
-                          title={!supported ? "This kind of schedule can't run yet." : s.running ? "Already running" : undefined}
+                          disabled={busy[s.id] === "run" || s.running}
+                          title={s.running ? "Already running" : undefined}
                           onClick={() => void runNow(s)}
                           data-testid={`schedule-run-${s.id}`}
                         >
@@ -314,7 +358,9 @@ export function SchedulesTab() {
         onOpenChange={(open) => setDialog((d) => ({ ...d, open }))}
         projectId={project.id}
         stacks={stacks}
+        containers={containers}
         schedule={dialog.schedule}
+        defaultKind={dialog.kind}
         onSaved={() => void refreshList()}
       />
 

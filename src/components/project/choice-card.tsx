@@ -32,7 +32,6 @@ export const STACK_SOURCE_CHOICES: Record<
     title: "From Git",
     description: "Deploy a compose file from a repository and redeploy on push.",
     icon: GitBranch,
-    comingSoon: "Git deploys are coming next",
   },
   empty: {
     title: "Start empty",

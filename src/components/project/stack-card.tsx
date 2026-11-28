@@ -36,6 +36,7 @@ import {
   type ProjectStack,
 } from "./shared";
 import type { StackAction } from "./use-project-actions";
+import { StackSourceCard } from "./git/stack-source-card";
 
 export function StackCard({
   stack,
@@ -203,6 +204,8 @@ export function StackCard({
           </DropdownMenu>
         </div>
       </header>
+
+      {stack.source === "git" && stack.git ? <StackSourceCard stack={stack} /> : null}
 
       <div className="border-t border-border p-4">
         <ContainersTable
