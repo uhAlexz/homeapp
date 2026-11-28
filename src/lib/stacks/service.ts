@@ -392,9 +392,22 @@ export async function createStack(projectIdOrSlug: string, input: CreateStackInp
     let composeProject = input.composeProject;
     let name = input.name;
     if (input.composePath) {
-      const info = await inspectComposeFile(input.composePath);
+      const info = await inspectComposeFile(input.composePath).catch((err: unknown) => {
+        // With an explicit compose project name the path may point at a file
+        // Home can't read yet (e.g. a host path not mounted into the Home
+        // container). Keep it: grouping works off the label and the compose
+        // view already reports a missing file gracefully.
+        if (
+          input.composeProject &&
+          err instanceof ServiceError &&
+          (err.code === "file_missing" || err.code === "file_unreadable")
+        ) {
+          return null;
+        }
+        throw err;
+      });
       composePath = path.resolve(input.composePath);
-      composeProject ??= info.composeProject;
+      composeProject ??= info?.composeProject;
     }
     if (!composeProject) {
       throw new ServiceError(400, "Provide a compose file path or a compose project name.", { field: "composePath" });
