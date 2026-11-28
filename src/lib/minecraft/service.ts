@@ -684,6 +684,14 @@ const MINECRAFT_ENV_KEYS = [
 const MAX_CANDIDATE_INSPECTS = 20;
 
 /**
+ * Command-line signal for servers with no env vars — e.g. a bare java image
+ * running `java … -jar server.jar` (custom eggs, Dokploy apps). Matches the
+ * common server jar names; `server.jar` covers everything else.
+ */
+const MINECRAFT_CMD_RE =
+  /(?:^|[\s/"'=-])(server|paper|purpur|forge[\w.-]*|fabric[\w.-]*|quilt[\w.-]*|velocity[\w.-]*|waterfall[\w.-]*|bungeecord[\w.-]*|mohist|magma|arclight|catserver|spigot|craftbukkit|paperclip|folia|leaf|pufferfish)[\w.-]*\.jar/i;
+
+/**
  * Scan Docker for workloads that look like Minecraft servers and aren't owned
  * by a stack yet (a stack claims its composeProject). Signals, cheapest first:
  * image containing "minecraft" (a bedrock variant → bedrock), a game port
@@ -744,15 +752,14 @@ export async function detectMinecraftCandidates(
         if (inspects >= MAX_CANDIDATE_INSPECTS) break;
         inspects += 1;
         const info = await docker.inspectContainer(c.id).catch(() => null);
-        const env = info?.env;
-        if (!env) continue;
-        const envKey = MINECRAFT_ENV_KEYS.find((k) => env[k] !== undefined);
-        if (!envKey) continue;
+        const envKey = info?.env ? MINECRAFT_ENV_KEYS.find((k) => info.env![k] !== undefined) : undefined;
+        const cmdMatch = !envKey && info?.cmd ? MINECRAFT_CMD_RE.exec(info.cmd.join(" "))?.[0] : undefined;
+        if (!envKey && !cmdMatch) continue;
         const hint = portHint(c);
         primary = c;
         edition = imageEdition(c.image) ?? hint?.edition ?? "java";
         port = hint?.port ?? null;
-        reason = `${envKey} env`;
+        reason = envKey ? `${envKey} env` : `${cmdMatch?.trim()} command`;
         break;
       }
     }

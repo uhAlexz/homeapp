@@ -54,6 +54,8 @@ interface MockContainer {
   extraLabels?: Record<string, string>;
   /** `Config.Env` values surfaced by inspectContainer (system containers get spec.env). */
   env?: Record<string, string>;
+  /** `Config.Cmd` surfaced by inspectContainer (compose specs map `command:` here). */
+  cmd?: string[];
 }
 
 /** Service definition handed to `upsertComposeProject` by the mock compose runner. */
@@ -65,6 +67,10 @@ export interface MockComposeService {
   /** Full docker volume names (already prefixed with the project). */
   volumes?: string[];
   healthcheck?: boolean;
+  /** `command:` — surfaced via inspect as `Config.Cmd`. */
+  cmd?: string[];
+  /** `environment:`/`env_file` — surfaced via inspect as `Config.Env`. */
+  env?: Record<string, string>;
 }
 
 export interface MockComposeResult {
@@ -541,6 +547,8 @@ export class MockDockerClient implements DockerClient {
           ...(p.published ? { publicPort: p.published, ip: "0.0.0.0" } : {}),
           type: p.protocol,
         })),
+        ...(s.cmd && s.cmd.length > 0 ? { cmd: [...s.cmd] } : {}),
+        ...(s.env ? { env: { ...s.env } } : {}),
       });
       (prev ? result.recreated : result.created).push(name);
     }
@@ -603,7 +611,13 @@ export class MockDockerClient implements DockerClient {
 
   async inspectContainer(id: string): Promise<ContainerInspectInfo> {
     const c = this.get(id);
-    return { id: c.id, name: c.name, mounts: await this.mountsFor(c), ...(c.env ? { env: { ...c.env } } : {}) };
+    return {
+      id: c.id,
+      name: c.name,
+      mounts: await this.mountsFor(c),
+      ...(c.env ? { env: { ...c.env } } : {}),
+      ...(c.cmd ? { cmd: [...c.cmd] } : {}),
+    };
   }
 
   private volumeMountpoint(name: string): string {
@@ -825,6 +839,7 @@ export class MockDockerClient implements DockerClient {
         mem: 16 * 1024 * 1024,
         extraLabels: labels,
         ...(spec.env ? { env: { ...spec.env } } : {}),
+        ...(spec.cmd && spec.cmd.length > 0 ? { cmd: [...spec.cmd] } : {}),
       });
       this.networkAttachments.set(id, new Set(["bridge"]));
       return id;

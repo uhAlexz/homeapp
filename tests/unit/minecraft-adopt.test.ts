@@ -70,7 +70,11 @@ function container(partial: Partial<ContainerSummary> & { name: string }): Conta
  */
 function fakeDocker(
   containers: ContainerSummary[],
-  opts: { env?: Record<string, Record<string, string>>; mode?: "demo" | "docker" } = {},
+  opts: {
+    env?: Record<string, Record<string, string>>;
+    cmd?: Record<string, string[]>;
+    mode?: "demo" | "docker";
+  } = {},
 ): DockerClient {
   const byId = new Map(containers.map((c) => [c.id, c]));
   const must = (id: string): ContainerSummary => {
@@ -84,7 +88,13 @@ function fakeDocker(
     listContainers: async () => containers,
     inspectContainer: async (id) => {
       const c = must(id);
-      return { id: c.id, name: c.name, mounts: [], ...(opts.env?.[id] ? { env: { ...opts.env[id] } } : {}) };
+      return {
+        id: c.id,
+        name: c.name,
+        mounts: [],
+        ...(opts.env?.[id] ? { env: { ...opts.env[id] } } : {}),
+        ...(opts.cmd?.[id] ? { cmd: [...opts.cmd[id]] } : {}),
+      };
     },
     getStats: async () => null,
     start: async (id) => {
@@ -204,6 +214,28 @@ describe("detectMinecraftCandidates", () => {
     const found = await detectMinecraftCandidates(d, { db });
     expect(found).toHaveLength(1);
     expect(found[0]).toMatchObject({ key: "gcminecraft", reason: "EULA env", edition: "java" });
+  });
+
+  it("flags a host-networked bare java server by its server.jar command", async () => {
+    // network_mode: host → no published ports, no env vars — the only signal
+    // left is `java … -jar server.jar` in Config.Cmd (real Dokploy egg shape).
+    const mc = container({ name: "gcminecraft", image: "eclipse-temurin:25-jre" });
+    const d = fakeDocker([mc, container({ name: "plain-redis", image: "redis:7" })], {
+      cmd: {
+        [mc.id]: [
+          "java",
+          "-Xms4G",
+          "-Xmx4G",
+          "--add-modules=jdk.incubator.vector",
+          "-jar",
+          "server.jar",
+          "--nogui",
+        ],
+      },
+    });
+    const found = await detectMinecraftCandidates(d, { db });
+    expect(found).toHaveLength(1);
+    expect(found[0]).toMatchObject({ key: "gcminecraft", edition: "java", reason: "server.jar command" });
   });
 
   it("excludes workloads already claimed by any stack", async () => {

@@ -119,6 +119,8 @@ export interface ContainerInspectInfo {
   mounts: ContainerMount[];
   /** `Config.Env` reduced to a KEY → value map (may contain secrets — server-side only). */
   env?: Record<string, string>;
+  /** `Config.Entrypoint` + `Config.Cmd` — the command line, for feature detection. */
+  cmd?: string[];
 }
 
 export interface DockerClient {

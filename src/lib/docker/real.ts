@@ -150,11 +150,17 @@ export function toInspectInfo(info: any): ContainerInspectInfo {
     const i = e.indexOf("=");
     if (i > 0) env[e.slice(0, i)] = e.slice(i + 1);
   }
+  const toCmdArray = (v: unknown): string[] => {
+    if (Array.isArray(v)) return v.filter((x): x is string => typeof x === "string");
+    return typeof v === "string" ? [v] : [];
+  };
+  const cmd = [...toCmdArray(info?.Config?.Entrypoint), ...toCmdArray(info?.Config?.Cmd)];
   return {
     id: String(info?.Id ?? ""),
     name: String(info?.Name ?? info?.Id ?? "").replace(/^\//, ""),
     mounts,
     ...(Object.keys(env).length > 0 ? { env } : {}),
+    ...(cmd.length > 0 ? { cmd } : {}),
   };
 }
 
