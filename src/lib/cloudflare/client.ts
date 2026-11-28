@@ -22,6 +22,18 @@ export interface CloudflareZone {
   id: string;
   name: string;
   status?: string;
+  /** True when the zone is paused (Cloudflare stops answering DNS for it). */
+  paused?: boolean;
+}
+
+/** A live tunnel in the account, as returned by `listTunnels`. */
+export interface CloudflareTunnel {
+  id: string;
+  name: string;
+  /** Cloudflare's status string ("healthy", "inactive", "down", …); null when unknown. */
+  status: string | null;
+  /** Live cloudflared connections Cloudflare sees. 0 = no connector running. */
+  connections: number;
 }
 
 /** One tunnel ingress rule. `hostname` is absent on the catch-all (http_status:404) rule. */
@@ -53,6 +65,22 @@ export interface DnsRecordInfo {
   type: string;
   content: string;
   proxied: boolean;
+  /** Seconds; 1 means "automatic" in Cloudflare. */
+  ttl?: number;
+  /** Cloudflare record comment. `CF_MANAGED_COMMENT` marks records Home owns. */
+  comment?: string;
+}
+
+/** Create/update payload for `saveDnsRecord` — the module's DNS editor. */
+export interface DnsRecordInput {
+  type: string;
+  name: string;
+  content: string;
+  /** Seconds; 1 = automatic. Defaults to 1. */
+  ttl?: number;
+  /** Only A/AAAA/CNAME records can be proxied; undefined omits the flag. */
+  proxied?: boolean;
+  comment?: string;
 }
 
 export interface DnsUpsertResult {
@@ -115,11 +143,20 @@ export interface CloudflareClient {
   /** Replace the whole ingress list (callers always append the http_status:404 catch-all). */
   putTunnelConfig(accountId: string, tunnelId: string, ingress: TunnelIngressRule[]): Promise<void>;
   getTunnelStatus(accountId: string, tunnelId: string): Promise<TunnelStatusInfo>;
+  /** All non-deleted tunnels in the account, with status + live connection count. */
+  listTunnels(accountId: string): Promise<CloudflareTunnel[]>;
   listDnsRecords(zoneId: string, name?: string): Promise<DnsRecordInfo[]>;
   /** Create or update the proxied CNAME `<name> → <tunnelId>.cfargotunnel.com`. */
   upsertDnsRecord(zoneId: string, name: string, content: string): Promise<DnsUpsertResult>;
   /** Delete tunnel CNAMEs at `name` (content ends `.cfargotunnel.com`). Returns how many. */
   deleteDnsRecord(zoneId: string, name: string): Promise<number>;
+  /**
+   * Create a record of `input.type`/`input.name`, or update the existing one.
+   * Not tunnel-specific — it backs the module's DNS editor.
+   */
+  saveDnsRecord(zoneId: string, input: DnsRecordInput): Promise<{ record: DnsRecordInfo; created: boolean }>;
+  /** Delete a record by id (the module's DNS editor; domain cleanup uses `deleteDnsRecord`). */
+  deleteDnsRecordById(zoneId: string, recordId: string): Promise<void>;
 }
 
 interface CfEnvelope<T> {
@@ -202,12 +239,16 @@ export function createCloudflareClient(
     const id = str(r?.id);
     const name = str(r?.name);
     if (!id || !name) return null;
+    const ttl = typeof r.ttl === "number" && r.ttl > 0 ? r.ttl : undefined;
+    const comment = str(r.comment);
     return {
       id,
       name,
       type: str(r.type) ?? "CNAME",
       content: str(r.content) ?? "",
       proxied: r.proxied === true,
+      ...(ttl ? { ttl } : {}),
+      ...(comment ? { comment } : {}),
     };
   }
 
@@ -222,11 +263,15 @@ export function createCloudflareClient(
     async listZones() {
       const res = await api<unknown[]>("GET", "/zones?per_page=50", "Zone › Zone › Read");
       return (Array.isArray(res) ? res : [])
-        .map((z) => ({
-          id: str((z as Record<string, unknown>).id) ?? "",
-          name: str((z as Record<string, unknown>).name) ?? "",
-          ...(str((z as Record<string, unknown>).status) ? { status: str((z as Record<string, unknown>).status) } : {}),
-        }))
+        .map((z) => {
+          const raw = z as Record<string, unknown>;
+          return {
+            id: str(raw.id) ?? "",
+            name: str(raw.name) ?? "",
+            ...(str(raw.status) ? { status: str(raw.status) } : {}),
+            ...(raw.paused === true ? { paused: true } : {}),
+          };
+        })
         .filter((z) => z.id && z.name);
     },
 
@@ -326,6 +371,24 @@ export function createCloudflareClient(
       return { status: str(res?.status) ?? null, connections: live.length };
     },
 
+    async listTunnels(accountId) {
+      const res = await api<unknown[]>(
+        "GET",
+        `/accounts/${encodeURIComponent(accountId)}/cfd_tunnel?is_deleted=false&per_page=50`,
+        "Account › Cloudflare Tunnel › Read",
+      );
+      const out: CloudflareTunnel[] = [];
+      for (const raw of Array.isArray(res) ? res : []) {
+        const t = raw as Record<string, unknown>;
+        const id = str(t.id);
+        if (!id) continue;
+        const connections = Array.isArray(t.connections) ? (t.connections as unknown[]) : [];
+        const live = connections.filter((c) => (c as Record<string, unknown>).is_pending !== true);
+        out.push({ id, name: str(t.name) ?? "", status: str(t.status) ?? null, connections: live.length });
+      }
+      return out;
+    },
+
     async listDnsRecords(zoneId, name) {
       const qs = new URLSearchParams({ per_page: "50" });
       if (name) qs.set("name", name);
@@ -366,6 +429,47 @@ export function createCloudflareClient(
         deleted++;
       }
       return deleted;
+    },
+
+    async saveDnsRecord(zoneId, input) {
+      const perm = "Zone › DNS › Edit";
+      const existing = (await this.listDnsRecords(zoneId, input.name)).find(
+        (r) => r.type === input.type && r.name === input.name,
+      );
+      const body: Record<string, unknown> = {
+        type: input.type,
+        name: input.name,
+        content: input.content,
+        ttl: input.ttl ?? 1,
+      };
+      if (input.proxied !== undefined) body.proxied = input.proxied;
+      if (input.comment !== undefined) body.comment = input.comment;
+      if (existing) {
+        const res = await api<Record<string, unknown>>(
+          "PUT",
+          `/zones/${encodeURIComponent(zoneId)}/dns_records/${encodeURIComponent(existing.id)}`,
+          perm,
+          body,
+        );
+        return { record: normalizeRecord(res) ?? { ...existing, content: input.content }, created: false };
+      }
+      const res = await api<Record<string, unknown>>(
+        "POST",
+        `/zones/${encodeURIComponent(zoneId)}/dns_records`,
+        perm,
+        body,
+      );
+      const record = normalizeRecord(res);
+      if (!record) throw new CloudflareError("provider_error", "Cloudflare did not return the saved record.");
+      return { record, created: true };
+    },
+
+    async deleteDnsRecordById(zoneId, recordId) {
+      await api<unknown>(
+        "DELETE",
+        `/zones/${encodeURIComponent(zoneId)}/dns_records/${encodeURIComponent(recordId)}`,
+        "Zone › DNS › Edit",
+      );
     },
   };
 }

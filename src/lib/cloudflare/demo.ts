@@ -1,4 +1,6 @@
 import {
+  CF_MANAGED_COMMENT,
+  CloudflareError,
   tunnelDnsTarget,
   type CloudflareAccount,
   type CloudflareClient,
@@ -123,6 +125,12 @@ export function createDemoCloudflare(opts: { accounts?: CloudflareAccount[]; zon
       return status;
     },
 
+    async listTunnels(accountId) {
+      return [...state.tunnels.values()]
+        .filter((t) => t.accountId === accountId && !t.deleted)
+        .map((t) => ({ id: t.id, name: t.name, status: "healthy" as const, connections: 2 }));
+    },
+
     async listDnsRecords(zoneId, name) {
       return [...zoneRecords(zoneId).values()].filter((r) => !name || r.name === name).map((r) => ({ ...r }));
     },
@@ -133,11 +141,12 @@ export function createDemoCloudflare(opts: { accounts?: CloudflareAccount[]; zon
         if (r.name === name && r.type === "CNAME") {
           r.content = content;
           r.proxied = true;
+          r.comment = CF_MANAGED_COMMENT;
           return { id: r.id, created: false };
         }
       }
       const id = `dns-${String(++seq).padStart(4, "0")}`;
-      z.set(id, { id, name, type: "CNAME", content, proxied: true });
+      z.set(id, { id, name, type: "CNAME", content, proxied: true, ttl: 1, comment: CF_MANAGED_COMMENT });
       return { id, created: true };
     },
 
@@ -151,6 +160,39 @@ export function createDemoCloudflare(opts: { accounts?: CloudflareAccount[]; zon
         }
       }
       return deleted;
+    },
+
+    async saveDnsRecord(zoneId, input) {
+      const z = zoneRecords(zoneId);
+      for (const r of z.values()) {
+        if (r.name === input.name && r.type === input.type) {
+          r.content = input.content;
+          if (input.proxied !== undefined) r.proxied = input.proxied;
+          r.ttl = input.ttl ?? r.ttl;
+          if (input.comment !== undefined) r.comment = input.comment;
+          return { record: { ...r }, created: false };
+        }
+      }
+      const id = `dns-${String(++seq).padStart(4, "0")}`;
+      const record: DnsRecordInfo = {
+        id,
+        name: input.name,
+        type: input.type,
+        content: input.content,
+        proxied: input.proxied ?? false,
+        ttl: input.ttl ?? 1,
+        ...(input.comment !== undefined ? { comment: input.comment } : {}),
+      };
+      z.set(id, record);
+      return { record: { ...record }, created: true };
+    },
+
+    async deleteDnsRecordById(zoneId, recordId) {
+      if (!zoneRecords(zoneId).delete(recordId)) {
+        throw new CloudflareError("not_found", "Cloudflare could not find that DNS record.", {
+          hint: "It may have been deleted already — refresh the list.",
+        });
+      }
     },
   };
 }
