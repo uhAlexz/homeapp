@@ -42,10 +42,12 @@ import {
   managedStackDir,
   updateStack,
 } from "@/lib/stacks/service";
+import { stripAnsi } from "@/lib/strip-ansi";
 import { buildMinecraftCompose, DEFAULT_MEMORY_MB, DEFAULT_PORT, JAVA_SERVER_TYPES } from "./compose";
 import {
   fetchModFile,
   latestGameVersion,
+  listModVersions,
   loadersForServerType,
   MAX_MOD_FILE_BYTES,
   searchModrinth,
@@ -1263,7 +1265,7 @@ export async function sendMinecraftCommand(id: string, raw: string, deps: Minecr
       { userId: deps.userId ?? null, action: "minecraft.command", target: stack.name, details: { stackId: stack.id, command } },
       db,
     );
-    const text = lines.map((l) => l.text).join("\n").trimEnd();
+    const text = lines.map((l) => stripAnsi(l.text)).join("\n").trimEnd();
     return text || "Sent to the server console.";
   }
   const res = await docker!.execInContainer(container.id, ["rcon-cli", command], { timeoutMs: 15_000 });
@@ -1309,7 +1311,7 @@ export async function listMinecraftPlayers(id: string, deps: MinecraftDeps = {})
       await new Promise((r) => setTimeout(r, 900));
       const lines = await docker.logs(running.id, { tail: 80, since }).catch(() => []);
       for (let i = lines.length - 1; i >= 0; i--) {
-        const parsed = parsePlayerList(lines[i].text);
+        const parsed = parsePlayerList(stripAnsi(lines[i].text));
         if (parsed) return parsed.names.map((name) => ({ name, uuid: "", online: true, op: false }));
       }
       return [];
@@ -1582,6 +1584,8 @@ export type { MrpackIndexFile };
 
 export const installModSchema = z.object({
   projectId: z.string().trim().min(1, "Pick a project.").max(200),
+  /** Pin a specific Modrinth version id; omitted → newest compatible. */
+  versionId: z.string().trim().max(200).optional(),
 });
 
 /** Where this server type keeps its add-ons; null when it can't run any. */
@@ -1636,8 +1640,27 @@ export async function searchServerMods(
   );
 }
 
-/** Install a Modrinth project's newest compatible file into mods/ or plugins/. */
-export async function installServerMod(id: string, projectId: string, deps: MinecraftDeps = {}) {
+/** The project's compatible versions for the picker, scoped like installs are. */
+export async function listServerModVersions(id: string, projectId: string, deps: MinecraftDeps = {}) {
+  const db = deps.db ?? getDb();
+  const { stack } = await minecraftStackOr404(id, db);
+  const spec = await specFor(stack, undefined, deps.docker === undefined ? safeDocker() : deps.docker);
+  const cfg = modDirFor(spec);
+  if (!cfg) throw modsUnsupportedError(spec);
+  const versions = await listModVersions(
+    projectId,
+    {
+      kind: cfg.kind,
+      loaders: loadersForServerType(spec.type)!.loaders,
+      gameVersion: await modGameVersion(spec, deps),
+    },
+    deps.modrinth,
+  );
+  return { versions };
+}
+
+/** Install a Modrinth project's file into mods/ or plugins/ — newest compatible, or a pinned `versionId`. */
+export async function installServerMod(id: string, projectId: string, opts: { versionId?: string } = {}, deps: MinecraftDeps = {}) {
   const db = deps.db ?? getDb();
   const { stack, project } = await minecraftStackOr404(id, db);
   const spec = await specFor(stack, undefined, deps.docker === undefined ? safeDocker() : deps.docker);
@@ -1649,6 +1672,7 @@ export async function installServerMod(id: string, projectId: string, deps: Mine
       kind: cfg.kind,
       loaders: loadersForServerType(spec.type)!.loaders,
       gameVersion: await modGameVersion(spec, deps),
+      ...(opts.versionId ? { versionId: opts.versionId } : {}),
     },
     deps.modrinth,
   );
