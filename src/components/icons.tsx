@@ -163,6 +163,7 @@ export const EyeOff: IconComponent = EyeSlash;
 // Account / settings
 export const User: IconComponent = ReUser;
 export const Lock: IconComponent = ReLock;
+export const Passkey: IconComponent = Key;
 export const Palette: IconComponent = Palette2;
 export const Shield: IconComponent = ReShield;
 export const Sun: IconComponent = ReSun;
@@ -187,6 +188,9 @@ export const Image: IconComponent = ReImage;
 export const Volume: IconComponent = Database;
 export const Layers: IconComponent = ReLayers;
 export const Folder: IconComponent = ReFolder;
+
+// Files
+export const File: IconComponent = DocumentText;
 
 /** Instance logo presets (instance_settings.logo_preset) → icon. */
 export const LOGO_ICONS: Record<LogoPreset, IconComponent> = {

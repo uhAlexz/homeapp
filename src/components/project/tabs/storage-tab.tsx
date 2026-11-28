@@ -1,16 +1,20 @@
 "use client";
 
 import Link from "next/link";
+import { useState } from "react";
 import { ContextMenuTarget, copyText } from "@/components/context-menu";
+import { FileManager } from "@/components/files/file-manager";
 import { Copy, Folder, Restart, Storage, Volume } from "@/components/icons";
 import { useProject } from "@/components/project/project-context";
 import { EmptyState } from "@/components/projects/parts";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { formatBytes } from "@/lib/format";
 import type { ProjectStorage, StorageMount, StorageStackGroup, StorageVolume } from "@/lib/storage/types";
+import type { StackView } from "@/lib/stacks/service";
 import { ErrorPanel, TabBody, TabSkeleton, sizeLabel, useApiGet } from "./tab-shared";
 
 const TYPE_LABEL: Record<StorageMount["type"], string> = {
@@ -127,6 +131,55 @@ function VolumesCard({ volumes, stackName }: { volumes: StorageVolume[]; stackNa
               </TableBody>
             </Table>
           </div>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+/** Browse card: pick a volume (or a stack's files) and manage it with the shared Files API. */
+function BrowseFilesCard({ volumes, stacks }: { volumes: StorageVolume[]; stacks: StackView[] }) {
+  const targets = [
+    ...volumes.map((v) => ({ value: `volume:${v.name}`, label: `Volume: ${v.name}` })),
+    ...stacks
+      .filter((s) => s.managed || s.composePath)
+      .map((s) => ({ value: `stack:${s.id}`, label: `Files: ${s.name}` })),
+  ];
+  const [target, setTarget] = useState<string | null>(targets[0]?.value ?? null);
+  const selected = targets.find((t) => t.value === target) ?? targets[0] ?? null;
+  return (
+    <Card size="sm" data-testid="storage-browse">
+      <CardHeader>
+        <CardTitle>Browse files</CardTitle>
+        <CardDescription>Look inside a volume or a stack&apos;s files — edit configs, upload and delete.</CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-3">
+        {targets.length === 0 ? (
+          <p className="rounded-lg border border-dashed border-border px-4 py-6 text-center text-sm text-muted-foreground">
+            Nothing to browse yet. Volumes and stack files show up once the project has stacks or containers.
+          </p>
+        ) : (
+          <>
+            <Select value={selected?.value} onValueChange={setTarget}>
+              <SelectTrigger aria-label="Browse target" className="max-w-sm max-md:h-11" data-testid="storage-browse-target">
+                <SelectValue placeholder="Choose what to browse" />
+              </SelectTrigger>
+              <SelectContent position="popper">
+                {targets.map((t) => (
+                  <SelectItem key={t.value} value={t.value} className="pointer-coarse:min-h-11">
+                    {t.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            {selected ? (
+              selected.value.startsWith("volume:") ? (
+                <FileManager key={selected.value} volume={selected.value.slice("volume:".length)} title={selected.label.replace(/^Volume: /, "")} />
+              ) : (
+                <FileManager key={selected.value} stack={selected.value.slice("stack:".length)} title={selected.label.replace(/^Files: /, "")} />
+              )
+            ) : null}
+          </>
         )}
       </CardContent>
     </Card>
@@ -290,6 +343,7 @@ export function StorageTab() {
         <>
           <TotalsCard data={data} />
           <VolumesCard volumes={data.volumes} stackName={stackName} />
+          <BrowseFilesCard volumes={data.volumes} stacks={detail.stacks} />
           {data.stacks.map((g) => (
             <StackMountsCard key={g.stackId ?? "other"} group={g} slug={project.slug} />
           ))}
