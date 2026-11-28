@@ -1,0 +1,46 @@
+{
+  "$schema": "https://mintlify.com/docs.json",
+  "theme": "mint",
+  "name": "Home",
+  "description": "Self-hosted homelab control plane — desktop, compose stacks, domains, backups and an MCP server in one app.",
+  "colors": {
+    "primary": "#111111"
+  },
+  "appearance": {
+    "default": "dark"
+  },
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Docs",
+        "groups": [
+          {
+            "group": "Get started",
+            "pages": ["introduction", "quickstart", "configuration", "self-hosting"]
+          },
+          {
+            "group": "Using Home",
+            "pages": [
+              "features/projects",
+              "features/deployments",
+              "features/domains",
+              "features/backups",
+              "features/schedules",
+              "features/file-manager",
+              "features/notifications",
+              "features/debloat"
+            ]
+          },
+          {
+            "group": "Modules",
+            "pages": ["features/minecraft", "features/importers", "mcp-server"]
+          },
+          {
+            "group": "Help",
+            "pages": ["troubleshooting"]
+          }
+        ]
+      }
+    ]
+  }
+}

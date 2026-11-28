@@ -1,0 +1,60 @@
+---
+title: Introduction
+description: One web app for your whole homelab — an Umbrel-style desktop on top of Dokploy-style compose management.
+---
+
+Home is a self-hosted control plane for a single Docker host. It gives you an
+Umbrel-style desktop for your services — wallpaper, live widgets, app icons,
+a dock, a command menu — and underneath it manages real compose stacks the way
+Dokploy does: projects, deployments, domains, backups and schedules.
+
+It runs as **one container** with **one data directory**. No external
+database, no broker, no agents — a SQLite file and the Docker socket are the
+whole backend.
+
+## What's inside
+
+<CardGroup cols={2}>
+  <Card title="Desktop & apps" icon="house">
+    Your containers become app icons with real logos — reorderable, tintable,
+    click-through to the app itself. Live CPU/RAM widgets, ⌘K command menu,
+    installable as a PWA on your phone.
+  </Card>
+  <Card title="Projects & deployments" icon="server">
+    Import existing compose stacks or write compose in-app. Queued deploy
+    engine with live logs, templates, and git deploys with push webhooks.
+  </Card>
+  <Card title="Domains" icon="globe">
+    Cloudflare Tunnel, Tailscale Serve/Funnel, or a plain host port — one
+    click per service.
+  </Card>
+  <Card title="Backups & schedules" icon="clock-rotate-left">
+    Volume archives with retention and a guided restore. Cron schedules for
+    redeploys, restarts, pulls, backups and cleanup.
+  </Card>
+  <Card title="Updates & notifications" icon="bell">
+    Registry digest checks flag stale images and redeploy them in one click.
+    Events reach the in-app feed plus Discord, webhook and ntfy channels.
+  </Card>
+  <Card title="MCP server" icon="robot">
+    A JSON-RPC endpoint your AI client can drive — projects, deploys,
+    backups, domains and debloat as tools.
+  </Card>
+</CardGroup>
+
+Plus: Minecraft servers with a console and Modrinth mod browser, Dokploy and
+Umbrel **importers**, a built-in file manager, image-update chips, a debloat
+scan with exact byte math, passkeys, and secrets encrypted at rest.
+
+## Design rules
+
+- **One host, one user.** Home is a single-admin app for the box it runs on —
+  not a multi-tenant dashboard.
+- **Your files stay yours.** Managed stacks are plain `compose.yaml` +
+  `.env` files in the data directory. Nothing is opaque.
+- **Mock-first.** `HOME_DEMO_MODE=true` runs the entire app against an
+  in-memory Docker — try everything without a socket.
+
+<Card title="Get started" icon="rocket" href="/quickstart">
+  Install Home with the one-line script in about two minutes.
+</Card>

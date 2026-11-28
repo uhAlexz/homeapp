@@ -1,0 +1,93 @@
+---
+title: Quickstart
+description: Install Home on your Docker host in about two minutes.
+---
+
+## Requirements
+
+- A Linux host with **Docker 24+** and the **Compose v2 plugin**
+  (`docker compose version`)
+- Access to `/var/run/docker.sock` — Home manages containers, so it needs
+  the socket
+- ~1 GB free disk for the image plus your data directory
+
+<Steps>
+  <Step title="Run the install script">
+    ```bash
+    curl -fsSL https://raw.githubusercontent.com/<owner>/home/main/install.sh | bash
+    ```
+
+    The script verifies Docker and Compose, clones the repo into `./home`,
+    builds the image, writes a `compose.yaml` and starts Home. Override the
+    clone dir or repo with `HOME_DIR` / `HOME_REPO`; use `HOME_IMAGE` to pull
+    a prebuilt image instead of building.
+  </Step>
+  <Step title="Open the first-run wizard">
+    Browse to `http://<host>:3000`. The wizard creates your admin account,
+    then walks through instance customization (title, accent, logo), a Docker
+    connectivity check and a tour of what each section does.
+  </Step>
+  <Step title="Look at the desktop">
+    `/` is your desktop: wallpaper, greeting, live widgets and an app icon
+    for every container Home found. Right-click (or long-press) an icon for
+    Start / Stop / Restart / Details / Logs.
+  </Step>
+  <Step title="Find your stacks">
+    `/projects` groups containers by their compose project. Unregistered
+    groups are labelled **Detected** — click **Save as project** to adopt one.
+  </Step>
+</Steps>
+
+## Manual compose install
+
+```yaml
+services:
+  home:
+    build: .
+    ports:
+      - "3000:3000"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - home-data:/data
+    environment:
+      HOME_HOST_DATA_DIR: /var/lib/docker/volumes/home-data/_data
+      HOME_BACKUP_VOLUME: /var/lib/docker/volumes/home-data/_data/backups
+    restart: unless-stopped
+
+volumes:
+  home-data:
+```
+
+```bash
+docker compose up -d
+```
+
+<Note>
+  `HOME_HOST_DATA_DIR` is the **host-side** path of the `/data` mount. Home
+  uses it so helper containers (backups, file manager on volumes) bind-mount
+  the right host directories. Without it, volume backups and the volume file
+  browser can't work inside a container.
+</Note>
+
+<Tip>
+  Want to look around first? `HOME_DEMO_MODE=true npm run dev` in a clone runs
+  the entire app against an in-memory mock Docker with seeded fixtures — no
+  socket, nothing touched.
+</Tip>
+
+## First things to try
+
+<CardGroup cols={2}>
+  <Card title="Create a project" icon="folder-plus" href="/features/projects">
+    Write compose in-app and deploy your first managed stack.
+  </Card>
+  <Card title="Publish a port" icon="network-wired" href="/features/domains">
+    Give a service a host port or a real hostname.
+  </Card>
+  <Card title="Connect an AI client" icon="robot" href="/mcp-server">
+    Claude, Codex or any MCP client driving your homelab.
+  </Card>
+  <Card title="Scan for bloat" icon="broom" href="/features/debloat">
+    Reclaim dangling images and orphaned volumes.
+  </Card>
+</CardGroup>

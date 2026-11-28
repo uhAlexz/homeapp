@@ -1,0 +1,40 @@
+---
+title: Notifications & updates
+description: The event feed, outbound channels, and the image-update checker.
+---
+
+## The feed
+
+Every engine outcome writes a notification event — deploys finishing or
+failing, backups succeeding or failing, schedule runs, domain problems. The
+**bell** in the top bar shows an unread count and a feed of recent events;
+each event links straight to the page that produced it.
+
+## Outbound channels
+
+Settings → **Notifications** adds channels, each with a **Test** button:
+
+- **Discord** — a webhook URL; posts a compact embed per event
+- **Generic webhook** — POSTs the event JSON to any URL (ntfy, Gotify,
+  Home Assistant, your own endpoint)
+- **ntfy** — point at any ntfy topic, self-hosted or ntfy.sh
+
+Channel failures never affect the operation that produced the event —
+delivery is fire-and-forget with errors logged.
+
+## Image updates
+
+The update checker compares each stack image's pinned digest against the
+remote registry (Docker Hub anonymous-token flow, plus ghcr and other
+v2-compliant registries). Results cache for 6 hours.
+
+- A stack with newer images shows an **Update ×N** chip on its card.
+- Click it → **Pull & redeploy** runs a single deployment that pulls the
+  images and recreates the containers.
+- `GET /api/updates` reports every stack's check (also an MCP tool).
+
+<Tip>
+  Pair a `pull` or `redeploy` [schedule](/features/schedules) with update
+  notifications for a poor-man's Watchtower — you see the event, then decide
+  to apply.
+</Tip>

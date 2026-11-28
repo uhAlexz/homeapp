@@ -1,0 +1,69 @@
+---
+title: Projects & stacks
+description: How Home groups containers into projects, the three stack sources and the project page tabs.
+---
+
+## The model
+
+- **Project** — what you think of as an app (or a cluster of apps). A card
+  on `/projects` with a status dot, container count and live CPU/RAM.
+- **Stack** — a compose project inside a project. One stack per compose
+  project; a project holding several stacks is a *cluster*.
+- **Containers** — grouped by the `com.docker.compose.project` label, plus
+  containers you assign manually (they follow the container *name*, so they
+  survive recreation).
+
+Grouping precedence: manual folder assignment → registered compose project →
+auto-detected group → **Ungrouped**. Groups Home detects but you haven't
+saved show a **Detected** badge and a one-click *Save as project*.
+
+## Stack sources
+
+| Source | Where files live | Best for |
+| --- | --- | --- |
+| **inline** | `data/projects/<project>/<stack>/` | Writing compose in-app; Home manages the files |
+| **local** | Any host path you point at | Adopting compose files you already have |
+| **template** | `data/projects/...` | One of ~200 catalog apps (Jellyfin, Gitea, Uptime Kuma…) |
+| **git** | `data/projects/.../src/` checkout | Compose living in a repo, redeploy on push |
+
+<Note>
+  A **local** stack's compose path must exist inside a mounted directory
+  when Home runs in a container — see
+  [self-hosting](/self-hosting#mounting-existing-stacks).
+</Note>
+
+## The project page
+
+Each project is a full page with tabs:
+
+- **Containers** — every container across the project's stacks: status,
+  image, ports, Start/Stop/Restart, per-container logs.
+- **Logs** — merged stack logs in a terminal view with search and follow.
+- **Environment** — the stack's `.env`, edited with comments and ordering
+  preserved. Unsaved-change guard included.
+- **Domains** — publish services by port, Cloudflare Tunnel or Tailscale.
+  See [domains](/features/domains).
+- **Deployments** — history with per-run logs, live streaming, cancel, and
+  the trigger that caused each run.
+- **Backups** — run backups, browse archives, restore. See
+  [backups](/features/backups).
+- **Schedules** — cron jobs per stack or project. See
+  [schedules](/features/schedules).
+- **Storage** — volumes and bind mounts, with the file manager for managed
+  stacks and volumes.
+- **Advanced** — the raw `compose.yaml` with line-pinned validation errors,
+  plus the danger zone (rename, delete, teardown).
+
+## Quick actions
+
+From a project card's context menu (or ⌘K): deploy/redeploy, pull images,
+restart, view logs, jump to any tab.
+
+## Tips
+
+- Drop a `compose.yaml` file anywhere on `/projects` to prefill the create
+  wizard.
+- The wizard's `?add=` deep link is how templates and importers drop into a
+  project you already have.
+- Compose edits validate before they save — a bad file can't take your
+  stack down from the editor.

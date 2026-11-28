@@ -1,0 +1,45 @@
+---
+title: Schedules
+description: Cron jobs for redeploys, restarts, pulls, backups, commands and cleanup.
+---
+
+A schedule is a cron expression + timezone attached to a project or a stack.
+The in-process scheduler ticks every minute and persists `next_run_at`, so
+jobs survive restarts and never double-fire.
+
+## Kinds
+
+| Kind | What it does |
+| --- | --- |
+| `redeploy` | `pull` + `up` — pick up new images or compose edits |
+| `restart` | Restart the stack's containers |
+| `pull` | Pull images only (no recreate) |
+| `backup` | Run a volume backup — see [backups](/features/backups) |
+| `command` | Run a shell command inside a service container |
+| `cleanup` | Prune dangling images / build cache on a cadence |
+
+Every run lands in `schedule_runs` with output, duration and status — the
+Schedules tab shows next/last run, status and a **Run now** button for
+testing.
+
+## Creating one
+
+<Steps>
+  <Step title="Open the Schedules tab">
+    On a project (or the Schedules card of a stack), click **New schedule**.
+  </Step>
+  <Step title="Pick kind, target and cron">
+    The cron field takes a normal five-field expression (`0 4 * * *` = 4 AM
+    daily) with a visual preview of the next few fire times, plus a timezone
+    select.
+  </Step>
+  <Step title="Save and verify">
+    The row shows its computed next run. Hit **Run now** to see a real
+    execution immediately.
+  </Step>
+</Steps>
+
+<Note>
+  `HOME_SCHEDULER=off` disables the tick entirely — useful in dev or when
+  running a second Home on the same host.
+</Note>

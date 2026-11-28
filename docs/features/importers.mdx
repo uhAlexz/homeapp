@@ -1,0 +1,38 @@
+---
+title: Importers
+description: Adopt apps from Dokploy or Umbrel without recreating them.
+---
+
+`/modules/importers` is a four-step wizard: pick a source → connect →
+checklist of what it found → apply creates projects and stacks.
+
+## Dokploy
+
+Point Home at your Dokploy instance's API (base URL + API key). Home lists
+its applications and compose services; each app you select becomes:
+
+- a **project** named after the app, containing
+- an **inline stack** with the compose content pulled over
+
+Existing Dokploy containers keep running — the new stacks adopt them by
+compose project name. Review the plan before applying; nothing is
+redeployed on import.
+
+## Umbrel
+
+Point Home at the Umbrel **app-data directory** (e.g. `/home/umbrel/umbrel/app-data`
+— mount it into the container first). Home scans each app's
+`docker-compose.yml`, skips Umbrel's own infrastructure, and offers each
+app as a **local** stack pointing at its real compose path.
+
+<Note>
+  Umbrel apps reference their data by relative path — keep the app-data
+  directory mounted at the same absolute path so the compose files resolve
+  their binds correctly.
+</Note>
+
+## After importing
+
+Imported stacks behave like any other stack: deploy, env edits, domains,
+backups, schedules. The original manager (Dokploy UI, Umbrel) can keep
+running — both tools just drive the same compose projects.

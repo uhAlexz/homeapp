@@ -1,0 +1,43 @@
+---
+title: Minecraft
+description: Java & Bedrock servers as managed stacks — console, files, Modrinth mods and pack imports.
+---
+
+The Minecraft module runs servers on the `itzg/minecraft-server` and
+`itzg/minecraft-bedrock-server` images, each as a managed stack inside an
+auto-created **Minecraft** project — so servers get deployments, backups,
+domains and schedules for free.
+
+## Creating a server
+
+New server dialog: edition (Java/Bedrock), type (Vanilla, Paper, Forge,
+Fabric…), version, port, memory. EULA acceptance is required and written
+into the server's env.
+
+## The server page
+
+Each server gets a dedicated page with tabs:
+
+- **Console** — rcon-backed live console with command history (↑/↓), log
+  stream and player count
+- **Files** — the [file manager](/features/file-manager) over
+  `./data:/data` (worlds, configs, `server.properties`)
+- **Mods** — search **Modrinth**, filter by loader/version, one-click
+  install into `mods/` (or `plugins/` for Bukkit-family servers)
+- **Backups** — world backups via the same engine as project stacks
+- **Settings** — memory, restart policy, rename and the danger zone
+
+## Pack imports
+
+Drop a **`.mrpack`** (Modrinth) or **Prism/MMC export** on the Mods tab:
+
+- Server mods/plugins are downloaded and installed
+- **Client-only mods are detected and skipped** — Sodium, Iris, Immediately
+  Fast and friends never land on the server
+- A report shows installed vs skipped vs failed entries
+
+<Tip>
+  For player-facing access, publish the server with a
+  [host-port domain](/features/domains) — Java needs the game port, not an
+  HTTP hostname.
+</Tip>

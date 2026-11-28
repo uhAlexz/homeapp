@@ -1,0 +1,79 @@
+---
+title: Self-hosting
+description: Upgrading, backing up Home itself, container-path caveats and the security model.
+---
+
+## Upgrading
+
+```bash
+cd home          # the directory install.sh cloned into
+git pull
+docker compose up -d --build
+```
+
+SQLite migrations apply automatically on boot — downgrades aren't supported,
+so back up `data/` before big jumps. `docker compose pull && docker compose
+up -d` instead if you run a prebuilt image.
+
+## Backing up Home itself
+
+Everything Home owns is one directory — the `HOME_DATA_DIR` volume:
+
+```bash
+docker run --rm -v home-data:/data -v $(pwd):/out alpine \
+  tar -czf /out/home-backup.tar.gz -C /data .
+```
+
+Restore is the reverse: empty the volume and untar back into it. Make sure
+`secret.key` is inside the archive (it is, unless you used `HOME_SECRET_KEY`
+— in which case keep that value somewhere safe).
+
+## Mounting existing stacks
+
+Home adopts containers by their compose label, but it can only **read** an
+existing stack's compose file if the host path is visible inside the
+container. If your stacks live at `/etc/dokploy/compose`, `/opt/stacks` or
+`/srv/appdata`, mount that directory:
+
+```yaml
+volumes:
+  - /var/run/docker.sock:/var/run/docker.sock
+  - home-data:/data
+  - /etc/dokploy/compose:/etc/dokploy/compose   # same path inside = zero remapping
+```
+
+Mounting at the **same absolute path** means Home reads and runs the file
+exactly where Docker expects it. Stacks Home *creates* (inline, template,
+git, Minecraft) always work — they live inside `HOME_DATA_DIR`.
+
+## Security model
+
+<CardGroup cols={2}>
+  <Card title="The socket is root" icon="shield-halved">
+    `/var/run/docker.sock` is effectively root on the host — that's how Home
+    can run compose at all. Anyone who can reach Home's UI can drive Docker.
+    Keep it on a network you trust (LAN, Tailscale, or behind SSO).
+  </Card>
+  <Card title="Single admin" icon="user">
+    One account, scrypt-hashed, httpOnly session cookie, login rate
+    limiting, passkeys. No multi-user, no roles — by design.
+  </Card>
+  <Card title="Secrets encrypted" icon="key">
+    Integration tokens and webhook secrets are AES-256-GCM encrypted with
+    `secret.key`. APIs return hints (`…abcd`), never values.
+  </Card>
+  <Card title="CSRF + webhooks" icon="lock">
+    Mutating routes check same-origin. Git webhooks verify HMAC signatures;
+    each stack can rotate its secret.
+  </Card>
+</CardGroup>
+
+## Suggested hardening
+
+1. Serve Home over **Tailscale** (`tailscale serve`) or a reverse proxy with
+   TLS rather than a bare LAN IP.
+2. Set a strong `HOME_SECRET_KEY` yourself instead of the generated file.
+3. Register a **passkey** in Settings → Account once you're on a secure
+   context.
+4. Use a dedicated `HOME_MCP_TOKEN` per MCP client so you can rotate it
+   without touching sessions.

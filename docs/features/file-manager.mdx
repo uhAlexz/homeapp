@@ -1,0 +1,36 @@
+---
+title: File manager
+description: Browse, edit and upload into managed stacks, local stacks and volumes.
+---
+
+Home ships a web file manager — the same panel powers the project **Storage**
+tab, the Minecraft **Files** tab and the standalone file views. No SSH, no
+FTP daemon.
+
+## Backends
+
+| Target | How it reads |
+| --- | --- |
+| **Managed stacks** | Direct — files live in `HOME_DATA_DIR/projects/…` |
+| **Local stacks** | The directory of the compose file, via a helper container (the path must be mounted into Home) |
+| **Volumes** | An ephemeral alpine container mounts the volume at `/volume` |
+
+## What you can do
+
+- Browse directories with sizes and timestamps
+- Read and **edit text files** in-place (compose files, configs, `.env`)
+- **Upload** files up to 10 MB (drag or picker)
+- Create directories, rename, delete
+- Volume targets browse volume contents even while containers use them
+
+<Note>
+  The API is path-hardened: traversal outside the target root returns an
+  error, symlinks pointing outside are rejected, and deleting a non-empty
+  directory requires the recursive flag.
+</Note>
+
+<Note>
+  For big transfers an actual SFTP client is still the right tool — this
+  manager is for reading configs, dropping small files and inspecting
+  volumes without shelling into the box.
+</Note>
