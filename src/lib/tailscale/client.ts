@@ -66,13 +66,34 @@ export interface TailscaleServeConfig {
   Foreground?: Record<string, unknown>;
 }
 
+/** One device on the tailnet, as tailscaled reports it in `/localapi/v0/status`. */
+export interface TailscaleDevice {
+  hostname: string | null;
+  /** MagicDNS name without a trailing dot. */
+  dnsName: string | null;
+  /** Tailscale IPs (v4/v6). */
+  addresses: string[];
+  /** OS identifier ("linux", "macos", "windows", "ios", "android"…). */
+  os: string | null;
+  /** Currently reachable; null when tailscaled didn't say. */
+  online: boolean | null;
+  /** ISO timestamp tailscaled last saw the device (peers only). */
+  lastSeen: string | null;
+}
+
 export interface TailscaleStatus {
   backendState: string | null;
   /** MagicDNS name without a trailing dot ("home.tail-abc.ts.net"). */
   dnsName: string | null;
   hostname: string | null;
   tailnet: string | null;
+  /** MagicDNS suffix ("tail-abc.ts.net"). */
+  magicDnsSuffix: string | null;
   certDomains: string[];
+  /** This machine's tailnet device. */
+  self: TailscaleDevice | null;
+  /** Every other device on the tailnet. */
+  peers: TailscaleDevice[];
 }
 
 export interface ServeEntry {
@@ -142,6 +163,21 @@ export interface TailscaleClient {
 
 const str = (v: unknown): string | undefined => (typeof v === "string" && v ? v : undefined);
 
+/** Parse a `PeerStatus` node (Self or a Peer entry) from `/localapi/v0/status`. */
+function deviceFrom(node: Record<string, unknown>): TailscaleDevice {
+  const ips = Array.isArray(node.TailscaleIPs)
+    ? (node.TailscaleIPs as unknown[]).filter((x): x is string => typeof x === "string" && x.length > 0)
+    : [];
+  return {
+    hostname: str(node.HostName) ?? null,
+    dnsName: str(node.DNSName)?.replace(/\.$/, "") ?? null,
+    addresses: ips,
+    os: str(node.OS) ?? null,
+    online: typeof node.Online === "boolean" ? node.Online : null,
+    lastSeen: str(node.LastSeen) ?? null,
+  };
+}
+
 export function createTailscaleClient(opts: { socketPath?: string; request?: SocketRequestFn } = {}): TailscaleClient {
   const socketPath = opts.socketPath ?? TAILSCALE_SOCKET;
   const request = opts.request ?? tailscaleSocketRequest;
@@ -194,12 +230,21 @@ export function createTailscaleClient(opts: { socketPath?: string; request?: Soc
       const self = (s.Self ?? {}) as Record<string, unknown>;
       const tailnet = (s.CurrentTailnet ?? {}) as Record<string, unknown>;
       const certDomains = Array.isArray(self.CertDomains) ? (self.CertDomains as unknown[]).filter((x): x is string => typeof x === "string") : [];
+      const peers = s.Peer && typeof s.Peer === "object"
+        ? Object.values(s.Peer as Record<string, unknown>)
+            .filter((p): p is Record<string, unknown> => !!p && typeof p === "object")
+            .map(deviceFrom)
+        : [];
+      peers.sort((a, b) => (a.dnsName ?? a.hostname ?? "").localeCompare(b.dnsName ?? b.hostname ?? ""));
       return {
         backendState,
         dnsName: str(self.DNSName)?.replace(/\.$/, "") ?? null,
         hostname: str(self.HostName) ?? null,
         tailnet: str(tailnet.Name) ?? str(tailnet.MagicDNSSuffix) ?? null,
+        magicDnsSuffix: str(tailnet.MagicDNSSuffix) ?? null,
         certDomains,
+        self: Object.keys(self).length > 0 ? deviceFrom(self) : null,
+        peers,
       };
     },
 

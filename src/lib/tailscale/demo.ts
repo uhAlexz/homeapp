@@ -1,17 +1,49 @@
 import type {
   TailscaleClient,
+  TailscaleDevice,
   TailscaleServeConfig,
   TailscaleStatus,
 } from "./client";
 
 /**
  * Deterministic in-memory tailscaled for demo mode and tests:
- * home.demo.ts.net, one serve-config map with a monotonically increasing ETag.
+ * home.demo.ts.net, a few fixture peers and one serve-config map with a
+ * monotonically increasing ETag.
  */
 
 export interface DemoTailscaleClient extends TailscaleClient {
   /** Live config object (mutated by putServeConfig). */
   state: { config: TailscaleServeConfig; etagSeq: number };
+}
+
+/** Fixture peers so the module page isn't empty in demo (verify reports `devices: 4`). */
+function demoPeers(tailnet: string): TailscaleDevice[] {
+  return [
+    {
+      hostname: "laptop",
+      dnsName: `laptop.${tailnet}`,
+      addresses: ["100.100.100.2"],
+      os: "linux",
+      online: true,
+      lastSeen: null,
+    },
+    {
+      hostname: "phone",
+      dnsName: `phone.${tailnet}`,
+      addresses: ["100.100.100.3"],
+      os: "android",
+      online: false,
+      lastSeen: new Date(Date.now() - 36 * 3_600_000).toISOString(),
+    },
+    {
+      hostname: "workstation",
+      dnsName: `workstation.${tailnet}`,
+      addresses: ["100.100.100.4", "fd7a:115c:a1e0::4"],
+      os: "windows",
+      online: true,
+      lastSeen: null,
+    },
+  ];
 }
 
 export function createDemoTailscale(opts: { dnsName?: string; tailnet?: string; hostname?: string } = {}): DemoTailscaleClient {
@@ -28,7 +60,17 @@ export function createDemoTailscale(opts: { dnsName?: string; tailnet?: string; 
         dnsName,
         hostname,
         tailnet,
+        magicDnsSuffix: tailnet,
         certDomains: [dnsName],
+        self: {
+          hostname,
+          dnsName,
+          addresses: ["100.100.100.1", "fd7a:115c:a1e0::1"],
+          os: "linux",
+          online: true,
+          lastSeen: null,
+        },
+        peers: demoPeers(tailnet),
       };
     },
     async getServeConfig() {
