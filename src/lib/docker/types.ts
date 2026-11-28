@@ -121,6 +121,10 @@ export interface ContainerInspectInfo {
   env?: Record<string, string>;
   /** `Config.Entrypoint` + `Config.Cmd` — the command line, for feature detection. */
   cmd?: string[];
+  /** `Config.Tty` — the container's main process has a pty (stdin writes are possible). */
+  tty?: boolean;
+  /** `Config.OpenStdin` — stdin stays open so `sendInput` can deliver console input. */
+  openStdin?: boolean;
 }
 
 export interface DockerClient {
@@ -381,4 +385,10 @@ export interface DockerClient {
   runEphemeral(spec: EphemeralRunSpec): Promise<EphemeralRunResult>;
   /** `docker exec` in a running container; bounded combined output. */
   execInContainer(id: string, cmd: string[], opts?: { timeoutMs?: number }): Promise<ExecResult>;
+  /**
+   * Write `data` to the container's stdin via `docker attach` (how hosting
+   * panels send console commands — no exec, no rcon). Requires `OpenStdin` —
+   * check `inspectContainer().openStdin` first; throws when unavailable.
+   */
+  sendInput(id: string, data: string): Promise<void>;
 }

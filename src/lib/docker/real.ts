@@ -161,6 +161,8 @@ export function toInspectInfo(info: any): ContainerInspectInfo {
     mounts,
     ...(Object.keys(env).length > 0 ? { env } : {}),
     ...(cmd.length > 0 ? { cmd } : {}),
+    tty: info?.Config?.Tty === true,
+    openStdin: info?.Config?.OpenStdin === true,
   };
 }
 
@@ -534,6 +536,23 @@ export class RealDockerClient implements DockerClient {
       .join("\n")
       .slice(-64 * 1024);
     return { exitCode: Number(info?.ExitCode ?? 0), output };
+  }
+
+  /**
+   * `docker attach` with stdin only — writes `data` to the container's pty.
+   * The hijacked stream needs a short settle after the write or the bytes can
+   * be dropped when the connection closes.
+   */
+  async sendInput(id: string, data: string): Promise<void> {
+    const container = this.docker.getContainer(id);
+    const stream: any = await container.attach({ stream: true, stdin: true, stdout: false, stderr: false });
+    await new Promise<void>((resolve, reject) => {
+      stream.on("error", reject);
+      stream.write(data, (err: unknown) => (err ? reject(err) : resolve()));
+    });
+    await new Promise((r) => setTimeout(r, 400));
+    stream.end();
+    stream.destroy();
   }
 }
 /* eslint-enable @typescript-eslint/no-explicit-any */

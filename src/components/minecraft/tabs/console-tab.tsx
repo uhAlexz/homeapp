@@ -27,7 +27,7 @@ const LINE_CAP = 2000;
 export function MinecraftConsoleTab() {
   const { server, refresh } = useMinecraftServer();
   const [lines, setLines] = useState<ConsoleLine[]>([
-    { kind: "sys", text: "Console ready — commands run over rcon." },
+    { kind: "sys", text: "Console ready — commands are sent to the server console." },
   ]);
   const [command, setCommand] = useState("");
   const [sending, setSending] = useState(false);
@@ -173,7 +173,7 @@ export function MinecraftConsoleTab() {
           </CardTitle>
           <CardDescription>
             {consoleEnabled
-              ? "Live server log — commands run over rcon. Press ↑ for history."
+              ? "Live server log — commands go straight to the console. Press ↑ for history."
               : "Live server log — Bedrock has no rcon, so commands are unavailable."}
           </CardDescription>
         </CardHeader>

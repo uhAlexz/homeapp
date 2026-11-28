@@ -129,6 +129,7 @@ function fakeDocker(
       exitCode: 126,
       output: `OCI runtime exec failed: exec failed: unable to start container process: exec: "${cmd[0]}": executable file not found: unknown`,
     }),
+    sendInput: async () => undefined,
   };
 }
 

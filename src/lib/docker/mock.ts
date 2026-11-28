@@ -929,6 +929,13 @@ export class MockDockerClient implements DockerClient {
     if (cmd.join(" ").includes("HOME_EXEC_FAIL")) return { exitCode: 1, output: "command failed\n" };
     return { exitCode: 0, output: `ran \`${cmd.join(" ")}\` in ${c.name}\n` };
   }
+
+  async sendInput(id: string, _data: string): Promise<void> {
+    const c = this.get(id);
+    if (c.state !== "running") {
+      throw new Error(`Error response from daemon: container ${c.id} is not running`);
+    }
+  }
 }
 
 declare global {

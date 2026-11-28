@@ -1248,11 +1248,29 @@ export async function sendMinecraftCommand(id: string, raw: string, deps: Minecr
     return output;
   }
 
+  // Panel-style console: write the command to the container's stdin over
+  // `docker attach` — works on any Java image (tty + stdin_open), no rcon.
+  // Falls back to `rcon-cli` for stdin-less containers that happen to run itzg.
+  const inspect = await docker!.inspectContainer(container.id).catch(() => null);
+  if (inspect?.tty === true && inspect.openStdin === true) {
+    const since = Math.floor(Date.now() / 1000) - 2;
+    await docker!.sendInput(container.id, `${command}\n`);
+    // The reply lands in the log stream the console already polls — give the
+    // server a beat to emit it, then surface the freshest lines as output.
+    await new Promise((r) => setTimeout(r, 700));
+    const lines = await docker!.logs(container.id, { tail: 60, since }).catch(() => []);
+    await writeAudit(
+      { userId: deps.userId ?? null, action: "minecraft.command", target: stack.name, details: { stackId: stack.id, command } },
+      db,
+    );
+    const text = lines.map((l) => l.text).join("\n").trimEnd();
+    return text || "Sent to the server console.";
+  }
   const res = await docker!.execInContainer(container.id, ["rcon-cli", command], { timeoutMs: 15_000 });
   if (res.exitCode !== 0 && !res.output.trim()) {
     throw new ServiceError(502, "The server didn't answer the command.", {
       code: "rcon_failed",
-      hint: "Check the server logs — rcon may still be starting up.",
+      hint: "This container doesn't accept console input (no stdin) — enable rcon to send commands.",
     });
   }
   await writeAudit(
@@ -1282,6 +1300,20 @@ export async function listMinecraftPlayers(id: string, deps: MinecraftDeps = {})
   if (docker.mode === "demo") return demoPlayers(stack.id);
   if (spec.edition === "bedrock") return [];
   try {
+    // Stdin first (any Java image): send `list`, then read the reply out of the
+    // fresh log lines. Falls back to rcon-cli on stdin-less itzg containers.
+    const inspect = await docker.inspectContainer(running.id).catch(() => null);
+    if (inspect?.tty === true && inspect.openStdin === true) {
+      const since = Math.floor(Date.now() / 1000) - 2;
+      await docker.sendInput(running.id, "list\n");
+      await new Promise((r) => setTimeout(r, 900));
+      const lines = await docker.logs(running.id, { tail: 80, since }).catch(() => []);
+      for (let i = lines.length - 1; i >= 0; i--) {
+        const parsed = parsePlayerList(lines[i].text);
+        if (parsed) return parsed.names.map((name) => ({ name, uuid: "", online: true, op: false }));
+      }
+      return [];
+    }
     const res = await docker.execInContainer(running.id, ["rcon-cli", "list"], { timeoutMs: 5_000 });
     const parsed = parsePlayerList(res.output);
     if (!parsed) return [];
