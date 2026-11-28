@@ -2,9 +2,12 @@
 
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
+import { toast } from "sonner";
 import { AUTH_GLASS, AUTH_INPUT, AUTH_LABEL } from "@/components/auth/auth-screen";
 import { Check, Loader, LogoGlyph } from "@/components/icons";
 import { Logo } from "@/components/logo";
+import { PasswordInput } from "@/components/password-input";
+import { apiFetch } from "@/lib/api-client";
 import { WallpaperPreview, WallpaperSwatch } from "@/components/settings/wallpaper-swatch";
 import { useHydrated } from "@/components/settings/use-settings";
 import { Button } from "@/components/ui/button";
@@ -34,6 +37,30 @@ const COPY = [
 ] as const;
 
 const USERNAME_RE = /^[a-z0-9_-]{3,32}$/;
+const MIN_PASSWORD = 10;
+
+const USERNAME_HINT = "3–32 characters: lowercase letters, numbers, _ or -";
+const PASSWORD_HINT = "At least 10 characters";
+
+type AccountField = "username" | "password" | "confirm";
+type FieldErrors = Partial<Record<AccountField, string>>;
+
+/** Helper line under an auth field: the hint, or the error in its place. */
+function FieldNote({ id, error, hint }: { id: string; error?: string; hint?: ReactNode }) {
+  if (error) {
+    return (
+      <p id={id} className="text-[13px] text-destructive">
+        {error}
+      </p>
+    );
+  }
+  if (!hint) return null;
+  return (
+    <p id={id} className="text-xs text-white/55">
+      {hint}
+    </p>
+  );
+}
 
 function Stepper({ step }: { step: number }) {
   return (
@@ -89,8 +116,13 @@ export function OnboardingWizard({ initialWallpaper }: { initialWallpaper: Wallp
   const [logoPreset, setLogoPreset] = useState<string>("house");
   const [wallpaper, setWallpaper] = useState<WallpaperId>(initialWallpaper);
   const [error, setError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [submitting, setSubmitting] = useState(false);
   const headingRef = useRef<HTMLHeadingElement>(null);
+  const usernameRef = useRef<HTMLInputElement>(null);
+  const passwordRef = useRef<HTMLInputElement>(null);
+  const confirmRef = useRef<HTMLInputElement>(null);
+  const titleRef = useRef<HTMLInputElement>(null);
   const shownStep = useRef(step);
 
   // Move focus to the new step's heading so screen readers announce it (not on first mount,
@@ -101,35 +133,64 @@ export function OnboardingWizard({ initialWallpaper }: { initialWallpaper: Wallp
     headingRef.current?.focus();
   }, [step]);
 
-  function validateStep(): string | null {
-    if (step === 0) {
-      const u = username.trim().toLowerCase();
-      if (!USERNAME_RE.test(u)) {
-        return "Username must be 3-32 characters: lowercase letters, numbers, _ or -.";
-      }
-      if (password.length < 10) return "Password must be at least 10 characters.";
-      if (password !== confirm) return "Passwords do not match.";
-      return null;
+  function validateAccount(): FieldErrors {
+    const errors: FieldErrors = {};
+    const u = username.trim().toLowerCase();
+    if (!u) errors.username = "Enter a username.";
+    else if (!USERNAME_RE.test(u)) {
+      errors.username = "Username must be 3–32 characters: lowercase letters, numbers, _ or -.";
     }
-    if (step === 1) {
-      if (!title.trim()) return "Give your Home a title.";
-      if (title.trim().length > 40) return "Title must be 40 characters or fewer.";
-      if (slogan.length > 120) return "Slogan must be 120 characters or fewer.";
-      if (!/^#[0-9a-fA-F]{6}$/.test(accent)) return "Accent must be a hex color like #FAFAFA.";
-      return null;
+    if (!password) errors.password = "Enter a password.";
+    else if (password.length < MIN_PASSWORD) {
+      const missing = MIN_PASSWORD - password.length;
+      errors.password = `Password must be at least ${MIN_PASSWORD} characters. Add ${missing} more.`;
     }
+    if (!confirm) errors.confirm = "Re-enter the password to confirm it.";
+    else if (password !== confirm) errors.confirm = "Passwords don't match. Re-enter the password to confirm it.";
+    return errors;
+  }
+
+  function validateLook(): string | null {
+    if (!title.trim()) return "Give your Home a title.";
+    if (title.trim().length > 40) return "Title must be 40 characters or fewer.";
+    if (slogan.length > 120) return "Slogan must be 120 characters or fewer.";
+    if (!/^#[0-9a-fA-F]{6}$/.test(accent)) return "Accent must be a hex color like #FAFAFA.";
     return null;
   }
 
   function next() {
-    const err = validateStep();
-    if (err) {
-      setError(err);
-      return;
+    if (step === 0) {
+      const errors = validateAccount();
+      setFieldErrors(errors);
+      const firstInvalid = errors.username
+        ? usernameRef
+        : errors.password
+          ? passwordRef
+          : errors.confirm
+            ? confirmRef
+            : null;
+      if (firstInvalid) {
+        firstInvalid.current?.focus();
+        return;
+      }
+    }
+    if (step === 1) {
+      const err = validateLook();
+      if (err) {
+        setError(err);
+        if (!title.trim() || title.trim().length > 40) titleRef.current?.focus();
+        return;
+      }
     }
     setError(null);
     setStep((s) => Math.min(s + 1, STEPS.length - 1));
   }
+
+  function clearFieldError(field: AccountField) {
+    if (fieldErrors[field]) setFieldErrors((prev) => ({ ...prev, [field]: undefined }));
+  }
+
+  const passwordsMatch = confirm.length > 0 && password.length > 0 && confirm === password;
 
   function onEnter(e: KeyboardEvent<HTMLInputElement>) {
     if (e.key === "Enter" && !e.nativeEvent.isComposing) {
@@ -141,40 +202,44 @@ export function OnboardingWizard({ initialWallpaper }: { initialWallpaper: Wallp
   async function finish() {
     setSubmitting(true);
     setError(null);
-    try {
-      const res = await fetch("/api/onboarding", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          username: username.trim().toLowerCase(),
-          password,
-          title: title.trim(),
-          slogan: slogan.trim(),
-          accent,
-          logoPreset,
-          loginMessage: "",
-        }),
-      });
-      const data = (await res.json().catch(() => ({}))) as { error?: string };
-      if (!res.ok) {
-        setError(data.error ?? "Setup failed. Try again.");
-        setSubmitting(false);
+    const res = await apiFetch<{ ok: true }>("/api/onboarding", {
+      method: "POST",
+      json: {
+        username: username.trim().toLowerCase(),
+        password,
+        title: title.trim(),
+        slogan: slogan.trim(),
+        accent,
+        logoPreset,
+        loginMessage: "",
+      },
+      redirectOn401: false,
+    });
+    if (!res.ok) {
+      setSubmitting(false);
+      if (res.status === 409) {
+        toast.error("Home is already set up. Sign in instead.");
+        router.push("/login");
         return;
       }
-      // The onboarding API doesn't take a wallpaper; we're signed in now, so save it via settings.
-      if (wallpaper !== initialWallpaper) {
-        await fetch("/api/settings", {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ loginBackgroundPreset: wallpaper }),
-        }).catch(() => null);
-      }
-      router.push("/");
-      router.refresh();
-    } catch {
-      setError("Network error. Try again.");
-      setSubmitting(false);
+      setError(
+        res.status >= 500
+          ? "Setup didn't finish. Try again in a moment."
+          : res.error || "Setup failed. Try again.",
+      );
+      return;
     }
+    // The onboarding API doesn't take a wallpaper; we're signed in now, so save it via settings.
+    if (wallpaper !== initialWallpaper) {
+      const saved = await apiFetch("/api/settings", {
+        method: "PATCH",
+        json: { loginBackgroundPreset: wallpaper },
+        redirectOn401: false,
+      });
+      if (!saved.ok) toast.error("Your wallpaper didn't save. You can change it in Settings.");
+    }
+    router.push("/");
+    router.refresh();
   }
 
   const copy = COPY[step] ?? COPY[0];
@@ -211,46 +276,85 @@ export function OnboardingWizard({ initialWallpaper }: { initialWallpaper: Wallp
                   Username
                 </Label>
                 <Input
+                  ref={usernameRef}
                   id="ob-username"
+                  name="username"
                   autoComplete="username"
                   autoCapitalize="none"
                   spellCheck={false}
                   autoFocus
+                  maxLength={32}
                   className={AUTH_INPUT}
                   value={username}
-                  onChange={(e) => setUsername(e.target.value)}
+                  aria-invalid={fieldErrors.username ? true : undefined}
+                  aria-describedby="ob-username-note"
+                  onChange={(e) => {
+                    setUsername(e.target.value);
+                    clearFieldError("username");
+                  }}
                   onKeyDown={onEnter}
-                  placeholder="admin"
+                  placeholder="Choose a username…"
                 />
+                <FieldNote id="ob-username-note" error={fieldErrors.username} hint={USERNAME_HINT} />
               </div>
               <div className="space-y-2">
                 <Label htmlFor="ob-password" className={AUTH_LABEL}>
                   Password
                 </Label>
-                <Input
+                <PasswordInput
+                  ref={passwordRef}
                   id="ob-password"
-                  type="password"
+                  name="new-password"
                   autoComplete="new-password"
                   className={AUTH_INPUT}
+                  toggleClassName="text-white/55 hover:text-white focus-visible:ring-white/25"
+                  hintClassName="text-white/70"
                   value={password}
-                  onChange={(e) => setPassword(e.target.value)}
+                  aria-invalid={fieldErrors.password ? true : undefined}
+                  aria-describedby="ob-password-note"
+                  onChange={(e) => {
+                    setPassword(e.target.value);
+                    clearFieldError("password");
+                  }}
                   onKeyDown={onEnter}
-                  placeholder="At least 10 characters"
                 />
+                <FieldNote id="ob-password-note" error={fieldErrors.password} hint={PASSWORD_HINT} />
               </div>
               <div className="space-y-2">
                 <Label htmlFor="ob-confirm" className={AUTH_LABEL}>
                   Confirm password
                 </Label>
-                <Input
+                <PasswordInput
+                  ref={confirmRef}
                   id="ob-confirm"
-                  type="password"
+                  name="confirm-password"
                   autoComplete="new-password"
                   className={AUTH_INPUT}
+                  toggleClassName="text-white/55 hover:text-white focus-visible:ring-white/25"
+                  hintClassName="text-white/70"
                   value={confirm}
-                  onChange={(e) => setConfirm(e.target.value)}
+                  aria-invalid={fieldErrors.confirm ? true : undefined}
+                  aria-describedby={fieldErrors.confirm || passwordsMatch ? "ob-confirm-note" : undefined}
+                  onChange={(e) => {
+                    setConfirm(e.target.value);
+                    clearFieldError("confirm");
+                  }}
                   onKeyDown={onEnter}
                 />
+                <div aria-live="polite">
+                  <FieldNote
+                    id="ob-confirm-note"
+                    error={fieldErrors.confirm}
+                    hint={
+                      passwordsMatch ? (
+                        <span className="inline-flex items-center gap-1">
+                          <Check aria-hidden className="size-3" />
+                          Passwords match
+                        </span>
+                      ) : null
+                    }
+                  />
+                </div>
               </div>
             </div>
           )}
@@ -263,12 +367,18 @@ export function OnboardingWizard({ initialWallpaper }: { initialWallpaper: Wallp
                     Title
                   </Label>
                   <Input
+                    ref={titleRef}
                     id="ob-title"
                     value={title}
+                    aria-invalid={error && !title.trim() ? true : undefined}
+                    aria-describedby={error ? "ob-error" : undefined}
                     maxLength={40}
                     autoComplete="off"
                     className={AUTH_INPUT}
-                    onChange={(e) => setTitle(e.target.value)}
+                    onChange={(e) => {
+                      setTitle(e.target.value);
+                      if (error) setError(null);
+                    }}
                     onKeyDown={onEnter}
                   />
                 </div>
@@ -376,7 +486,7 @@ export function OnboardingWizard({ initialWallpaper }: { initialWallpaper: Wallp
           )}
 
           {error && (
-            <p className="mt-4 text-sm text-destructive" role="alert">
+            <p id="ob-error" className="mt-4 text-sm text-destructive" role="alert">
               {error}
             </p>
           )}

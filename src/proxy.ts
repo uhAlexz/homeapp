@@ -17,7 +17,11 @@ export function proxy(request: NextRequest) {
     pathname.startsWith("/modules");
 
   if (isAppRoute && !hasSession) {
-    return NextResponse.redirect(new URL("/login", request.url));
+    const login = new URL("/login", request.url);
+    // Remember where the user was headed; the login form sends them back (validated with safeNextPath).
+    const next = pathname + request.nextUrl.search;
+    if (next !== "/") login.searchParams.set("next", next);
+    return NextResponse.redirect(login);
   }
 
   // Signed-in users have no business on onboarding/login.

@@ -4,11 +4,13 @@ import {
   requireApiUser,
   assertSameOrigin,
 } from "@/lib/auth/guards";
-import { setLogoUpload } from "@/lib/db/settings";
+import { getInstanceSettings, setLogoUpload, updateInstanceSettings } from "@/lib/db/settings";
+import { LOGO_PRESETS, type LogoPreset } from "@/lib/constants";
 import { deleteUpload, MAX_UPLOAD_BYTES, saveUploadImage, UploadError } from "@/lib/uploads";
 
 export const dynamic = "force-dynamic";
 
+/** Upload a logo image (multipart `file`). Responds with the updated settings. */
 export async function POST(req: NextRequest) {
   const forbidden = assertSameOrigin(req);
   if (forbidden) return forbidden;
@@ -35,7 +37,8 @@ export async function POST(req: NextRequest) {
     const stored = saveUploadImage(file.name, data);
     const previous = await setLogoUpload(stored);
     deleteUpload(previous);
-    return NextResponse.json({ ok: true });
+    const settings = await getInstanceSettings();
+    return NextResponse.json({ ok: true, settings });
   } catch (err) {
     if (err instanceof UploadError) {
       return NextResponse.json({ error: err.message }, { status: err.status });
@@ -43,4 +46,28 @@ export async function POST(req: NextRequest) {
     console.error("logo upload failed", err);
     return NextResponse.json({ error: "Upload failed" }, { status: 500 });
   }
+}
+
+/**
+ * Remove the uploaded logo: switch back to the stored preset icon (or the default) and delete
+ * the file from disk. Responds with the updated settings. A no-op when no upload is stored.
+ */
+export async function DELETE(req: NextRequest) {
+  const forbidden = assertSameOrigin(req);
+  if (forbidden) return forbidden;
+
+  const auth = await requireApiUser(req);
+  if (isAuthError(auth)) return auth;
+
+  const before = await getInstanceSettings();
+  if (!before.logoFile && before.logoType !== "upload") {
+    return NextResponse.json({ ok: true, settings: before });
+  }
+  const preset: LogoPreset = (LOGO_PRESETS as readonly string[]).includes(before.logoPreset ?? "")
+    ? (before.logoPreset as LogoPreset)
+    : "house";
+  // Setting a preset also clears logo_type/logo_file.
+  const settings = await updateInstanceSettings({ logoPreset: preset });
+  deleteUpload(before.logoFile);
+  return NextResponse.json({ ok: true, settings });
 }

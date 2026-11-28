@@ -1,52 +1,90 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { toast } from "sonner";
 import { Loader } from "@/components/icons";
+import { PasswordInput } from "@/components/password-input";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { apiFetch, useBeforeUnload } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
 import { Field, SettingsSection } from "./settings-section";
-import { TOUCH } from "./use-settings";
+import { TOUCH, useHydrated } from "./use-settings";
+
+type PwField = "current" | "next" | "confirm";
+
+const MIN_PASSWORD = 10;
 
 export function AccountSettings({ username }: { username: string }) {
   const router = useRouter();
-  const [pw, setPw] = useState({ current: "", next: "", confirm: "" });
-  const [pwError, setPwError] = useState<string | null>(null);
+  const hydrated = useHydrated();
+  const [pw, setPw] = useState<Record<PwField, string>>({ current: "", next: "", confirm: "" });
+  // A message tied to one field (shown under it), or a general one (field: null).
+  const [pwError, setPwError] = useState<{ field: PwField | null; message: string } | null>(null);
   const [pwSaving, setPwSaving] = useState(false);
+  const [done, setDone] = useState(false);
+  const currentRef = useRef<HTMLInputElement>(null);
+  const nextRef = useRef<HTMLInputElement>(null);
+  const confirmRef = useRef<HTMLInputElement>(null);
+
+  const dirty = !done && Boolean(pw.current || pw.next || pw.confirm);
+  useBeforeUnload(dirty);
+
+  function fail(field: PwField | null, message: string) {
+    setPwError({ field, message });
+    const ref = field === "current" ? currentRef : field === "next" ? nextRef : field === "confirm" ? confirmRef : null;
+    ref?.current?.focus();
+  }
+
+  function update(field: PwField, value: string) {
+    setPw((prev) => ({ ...prev, [field]: value }));
+    if (pwError && (pwError.field === field || pwError.field === null)) setPwError(null);
+  }
 
   async function changePassword() {
     setPwError(null);
-    if (pw.next.length < 10) {
-      setPwError("New password must be at least 10 characters.");
+    if (pw.next.length < MIN_PASSWORD) {
+      fail("next", `New password must be at least ${MIN_PASSWORD} characters. Add ${MIN_PASSWORD - pw.next.length} more.`);
       return;
     }
     if (pw.next !== pw.confirm) {
-      setPwError("New passwords do not match.");
+      fail("confirm", "New passwords don't match. Re-enter the new password to confirm it.");
       return;
     }
     setPwSaving(true);
-    try {
-      const res = await fetch("/api/account/password", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ currentPassword: pw.current, newPassword: pw.next }),
-      });
-      const data = (await res.json().catch(() => ({}))) as { error?: string };
-      if (!res.ok) {
-        setPwError(data.error ?? "Could not change password");
-        return;
-      }
-      toast.success("Password updated. Sign in again.");
-      router.push("/login");
-      router.refresh();
-    } catch {
-      setPwError("Couldn't reach Home. Check your connection and try again.");
-    } finally {
+    const res = await apiFetch<{ ok: true }>("/api/account/password", {
+      method: "POST",
+      json: { currentPassword: pw.current, newPassword: pw.next },
+    });
+    if (!res.ok) {
       setPwSaving(false);
+      if (res.status === 401) return; // apiFetch is already sending us to /login.
+      const raw = (res.data as { field?: unknown } | null | undefined)?.field;
+      const field: PwField | null = raw === "current" || raw === "next" || raw === "confirm" ? raw : null;
+      fail(field, res.error || "Password didn't change. Try again.");
+      return;
     }
+    // Every session (this one included) is gone now; the login page says what happened.
+    // Client-side navigation, so the unsaved-changes guard (beforeunload) can't fire.
+    setDone(true);
+    router.replace("/login?changed=1");
+    router.refresh();
   }
+
+  const errorFor = (field: PwField) => (pwError?.field === field ? pwError.message : null);
+  const describedBy = (field: PwField, hintId?: string) => {
+    const ids = [hintId, errorFor(field) ? `pw-${field}-error` : null].filter(Boolean);
+    return ids.length ? ids.join(" ") : undefined;
+  };
+
+  const fieldError = (field: PwField) => {
+    const message = errorFor(field);
+    if (!message) return null;
+    return (
+      <p id={`pw-${field}-error`} className="text-sm text-destructive" role="alert">
+        {message}
+      </p>
+    );
+  };
 
   return (
     <SettingsSection
@@ -62,10 +100,10 @@ export function AccountSettings({ username }: { username: string }) {
         <Button
           type="submit"
           className={cn(TOUCH, "px-4 md:px-3")}
-          disabled={pwSaving || !pw.current || !pw.next || !pw.confirm}
+          disabled={!hydrated || pwSaving || done || !pw.current || !pw.next || !pw.confirm}
         >
-          {pwSaving ? <Loader aria-hidden className="size-4 animate-spin" /> : null}
-          {pwSaving ? "Updating…" : "Change password"}
+          {pwSaving || done ? <Loader aria-hidden className="size-4 animate-spin" /> : null}
+          {pwSaving || done ? "Changing…" : "Change password"}
         </Button>
       }
     >
@@ -73,43 +111,59 @@ export function AccountSettings({ username }: { username: string }) {
       <input type="text" name="username" autoComplete="username" value={username} readOnly hidden />
       <div className="max-w-sm space-y-4">
         <Field label="Current password" htmlFor="pw-current">
-          <Input
+          <PasswordInput
+            ref={currentRef}
             id="pw-current"
-            type="password"
+            name="current-password"
             autoComplete="current-password"
             className="h-10 md:h-9"
             value={pw.current}
-            onChange={(e) => setPw({ ...pw, current: e.target.value })}
+            onChange={(e) => update("current", e.target.value)}
+            aria-invalid={errorFor("current") ? true : undefined}
+            aria-describedby={describedBy("current")}
             required
           />
+          {fieldError("current")}
         </Field>
-        <Field label="New password" htmlFor="pw-next" hint="At least 10 characters.">
-          <Input
+        <Field label="New password" htmlFor="pw-next">
+          <PasswordInput
+            ref={nextRef}
             id="pw-next"
-            type="password"
+            name="new-password"
             autoComplete="new-password"
             className="h-10 md:h-9"
             value={pw.next}
-            onChange={(e) => setPw({ ...pw, next: e.target.value })}
-            aria-invalid={pwError?.startsWith("New password") ? true : undefined}
+            onChange={(e) => update("next", e.target.value)}
+            aria-invalid={errorFor("next") ? true : undefined}
+            aria-describedby={describedBy("next", errorFor("next") ? undefined : "pw-next-hint")}
             required
           />
+          {errorFor("next") ? (
+            fieldError("next")
+          ) : (
+            <p id="pw-next-hint" className="text-xs text-muted-foreground">
+              At least 10 characters.
+            </p>
+          )}
         </Field>
         <Field label="Confirm new password" htmlFor="pw-confirm">
-          <Input
+          <PasswordInput
+            ref={confirmRef}
             id="pw-confirm"
-            type="password"
+            name="confirm-password"
             autoComplete="new-password"
             className="h-10 md:h-9"
             value={pw.confirm}
-            onChange={(e) => setPw({ ...pw, confirm: e.target.value })}
-            aria-invalid={pwError === "New passwords do not match." ? true : undefined}
+            onChange={(e) => update("confirm", e.target.value)}
+            aria-invalid={errorFor("confirm") ? true : undefined}
+            aria-describedby={describedBy("confirm")}
             required
           />
+          {fieldError("confirm")}
         </Field>
-        {pwError ? (
+        {pwError && pwError.field === null ? (
           <p className="text-sm text-destructive" role="alert">
-            {pwError}
+            {pwError.message}
           </p>
         ) : null}
       </div>

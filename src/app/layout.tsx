@@ -36,8 +36,8 @@ export default function RootLayout({ children }: { children: ReactNode }) {
     <html lang="en" className="dark h-full antialiased">
       <body className="min-h-full flex flex-col bg-background text-foreground">
         <TooltipProvider delayDuration={300}>{children}</TooltipProvider>
-        {/* On phones, toasts sit above the glass dock (see --dock-* in globals.css). */}
-        {/* Top-centre so toasts never collide with the bottom dock; clear the notch on phones. */}
+        {/* Top-centre so toasts never collide with the bottom dock; clear the notch on phones.
+            Defaults (4s, close button) live in components/ui/sonner.tsx. */}
         <Toaster
           position="top-center"
           richColors={false}

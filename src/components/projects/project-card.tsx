@@ -1,6 +1,6 @@
 "use client";
 
-import type { MouseEvent } from "react";
+import { useEffect, useRef, type MouseEvent } from "react";
 import { AppIcon } from "@/components/app-icon";
 import {
   Cpu,
@@ -21,15 +21,15 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { ProjectGroup } from "@/lib/docker/types";
 import { formatBytes, formatPercent } from "@/lib/format";
-import { Spinner } from "./parts";
+import { cn } from "@/lib/utils";
+import { ActionTooltip, Spinner } from "./parts";
 import {
   ACTION_ICON,
   ACTION_LABEL,
   CONTAINER_ACTIONS,
-  actionDisabled,
+  disabledReason,
   kindLabel,
   type ContainerAction,
   type DetailTab,
@@ -49,6 +49,8 @@ function isCardBackgroundClick(e: MouseEvent<HTMLElement>): boolean {
 export function ProjectCard({
   group: g,
   pending,
+  savingAuto = false,
+  highlighted = false,
   onAction,
   onOpen,
   onSaveAuto,
@@ -56,6 +58,10 @@ export function ProjectCard({
   group: ProjectGroup;
   /** Action currently running for this group, if any. */
   pending: ContainerAction | undefined;
+  /** "Save as project" request in flight. */
+  savingAuto?: boolean;
+  /** Just created/saved: outline the card and scroll it into view. */
+  highlighted?: boolean;
   onAction: (action: ContainerAction) => void;
   onOpen: (tab?: DetailTab) => void;
   onSaveAuto?: () => void;
@@ -63,17 +69,29 @@ export function ProjectCard({
   const key = testIdFor(g.key);
   const chips = g.containers.slice(0, MAX_CHIPS);
   const overflow = g.containers.length - chips.length;
-  const busy = pending !== undefined;
+  const busy = pending !== undefined || savingAuto;
   const hasEnv = g.kind === "compose" && !!g.composePath && !!g.projectId;
+  const ref = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    if (!highlighted) return;
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    ref.current?.scrollIntoView({ block: "nearest", behavior: reduce ? "auto" : "smooth" });
+  }, [highlighted]);
 
   return (
     <article
+      ref={ref}
       data-testid={`project-card-${key}`}
+      data-highlighted={highlighted || undefined}
       aria-busy={busy || undefined}
       onClick={(e) => {
         if (isCardBackgroundClick(e)) onOpen();
       }}
-      className="group/card relative flex min-w-0 cursor-pointer flex-col rounded-xl border border-border bg-card p-4 transition-colors duration-150 ease-[cubic-bezier(0.2,0,0,1)] hover:bg-accent/40 motion-reduce:transition-none"
+      className={cn(
+        "group/card relative flex min-w-0 cursor-pointer flex-col rounded-xl border border-border bg-card p-4 transition-colors duration-150 ease-[cubic-bezier(0.2,0,0,1)] hover:bg-accent/40 motion-reduce:transition-none",
+        highlighted && "border-primary",
+      )}
     >
       <StatusDot
         status={g.status}
@@ -144,23 +162,24 @@ export function ProjectCard({
         {CONTAINER_ACTIONS.map((action) => {
           const Icon = ACTION_ICON[action];
           const label = ACTION_LABEL[action];
+          const reason = disabledReason(action, g.containers);
           return (
-            <Tooltip key={action}>
-              <TooltipTrigger asChild>
+            <ActionTooltip key={action} label={label} reason={busy ? null : reason}>
+              {(describedBy) => (
                 <Button
                   variant="ghost"
                   size="icon"
                   aria-label={`${label} ${g.name}`}
+                  aria-describedby={describedBy}
                   data-testid={`project-action-${action}-${key}`}
                   className="size-8 text-muted-foreground hover:text-foreground active:scale-[0.97] max-md:size-11"
-                  disabled={busy || actionDisabled(action, g.containers)}
+                  disabled={busy || reason !== null}
                   onClick={() => onAction(action)}
                 >
                   {pending === action ? <Spinner /> : <Icon size={16} aria-hidden />}
                 </Button>
-              </TooltipTrigger>
-              <TooltipContent>{label}</TooltipContent>
-            </Tooltip>
+              )}
+            </ActionTooltip>
           );
         })}
 
@@ -181,7 +200,7 @@ export function ProjectCard({
                 aria-label={`More actions for ${g.name}`}
                 className="size-8 text-muted-foreground hover:text-foreground max-md:size-11"
               >
-                <More size={16} aria-hidden />
+                {savingAuto ? <Spinner /> : <More size={16} aria-hidden />}
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-48" onClick={(e) => e.stopPropagation()}>
@@ -204,9 +223,9 @@ export function ProjectCard({
               {g.kind === "auto" && onSaveAuto ? (
                 <>
                   <DropdownMenuSeparator />
-                  <DropdownMenuItem onSelect={onSaveAuto}>
-                    <Plus size={16} aria-hidden />
-                    Save as project
+                  <DropdownMenuItem onSelect={onSaveAuto} disabled={savingAuto}>
+                    {savingAuto ? <Spinner size={16} /> : <Plus size={16} aria-hidden />}
+                    {savingAuto ? "Saving…" : "Save as project"}
                   </DropdownMenuItem>
                 </>
               ) : null}

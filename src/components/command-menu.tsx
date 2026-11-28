@@ -30,6 +30,7 @@ import {
   Logout,
   Palette,
   Projects,
+  Restart,
   Settings,
   Upload,
   User,
@@ -39,6 +40,7 @@ import { AppIcon } from "@/components/app-icon";
 import { ModuleIcon } from "@/components/module-icon";
 import { StatusDot, type StatusDotStatus } from "@/components/status-dot";
 import { useSignOut } from "@/components/shell/use-sign-out";
+import { apiFetch } from "@/lib/api-client";
 import { HOME_NAV, MODULE_NAV, SETTINGS_NAV } from "@/lib/nav";
 import { modules } from "@/lib/adapters/registry";
 import type { ContainerSummary, ProjectGroup } from "@/lib/docker/types";
@@ -122,21 +124,37 @@ function CommandMenu({
   onOpenChange: (open: boolean) => void;
 }) {
   const router = useRouter();
-  const signOut = useSignOut();
-  // null = not loaded yet. Refetched on every open; stale results show meanwhile.
+  const { signOut, pending: signingOut } = useSignOut();
+  // null = never loaded. Refetched on every open; the last good results show meanwhile.
   const [groups, setGroups] = useState<ProjectGroup[] | null>(null);
+  const [status, setStatus] = useState<"loading" | "error" | "ready">("loading");
+  // Bumped by "Try again" to re-run the fetch effect.
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     if (!open) return;
     const controller = new AbortController();
-    fetch("/api/projects", { cache: "no-store", signal: controller.signal })
-      .then((res) => (res.ok ? res.json() : Promise.reject(new Error(`HTTP ${res.status}`))))
-      .then((data: { groups?: ProjectGroup[] }) => setGroups(data.groups ?? []))
-      .catch(() => {
-        if (!controller.signal.aborted) setGroups((prev) => prev ?? []);
+    // Via .then so setState never runs synchronously in the effect body.
+    void Promise.resolve()
+      .then(() => {
+        setStatus("loading");
+        return apiFetch<{ groups?: ProjectGroup[] }>("/api/projects", { signal: controller.signal });
+      })
+      .then((out) => {
+        if (controller.signal.aborted) return;
+        const list = out.ok ? out.data?.groups : undefined;
+        if (Array.isArray(list)) {
+          setGroups(list);
+          setStatus("ready");
+        } else if (out.status !== 401) {
+          // 401 already redirects to /login; anything else keeps the last good results.
+          setStatus("error");
+        }
       });
     return () => controller.abort();
-  }, [open]);
+  }, [open, attempt]);
+
+  const retry = useCallback(() => setAttempt((n) => n + 1), []);
 
   const run = useCallback(
     (action: () => void) => {
@@ -215,8 +233,25 @@ function CommandMenu({
           <CommandSeparator />
 
           <CommandGroup heading="Projects">
-            {groups === null ? (
-              <div className="px-2 py-1.5 text-sm text-muted-foreground">Loading projects</div>
+            {groups === null && status === "error" ? (
+              <>
+                <div role="status" className="px-2 py-1.5 text-sm text-muted-foreground">
+                  Couldn&apos;t load projects. Check your connection and try again.
+                </div>
+                <CommandItem
+                  value="action retry-projects"
+                  keywords={["Try again", "Retry", "Reload projects"]}
+                  onSelect={retry}
+                  data-testid="command-projects-retry"
+                >
+                  <Restart aria-hidden="true" />
+                  <span>Try again</span>
+                </CommandItem>
+              </>
+            ) : groups === null ? (
+              <div role="status" className="px-2 py-1.5 text-sm text-muted-foreground">
+                Loading projects…
+              </div>
             ) : groups.length === 0 ? (
               <div className="px-2 py-1.5 text-sm text-muted-foreground">
                 No projects yet. Import a compose file to get started.
@@ -239,6 +274,18 @@ function CommandMenu({
                 </CommandItem>
               ))
             )}
+            {groups !== null && status === "error" ? (
+              <div role="status" className="flex items-center gap-2 px-2 py-1.5 text-xs text-muted-foreground">
+                <span>Results may be out of date.</span>
+                <button
+                  type="button"
+                  onClick={retry}
+                  className="rounded-sm underline underline-offset-2 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  Try again
+                </button>
+              </div>
+            ) : null}
           </CommandGroup>
 
           {containers.length > 0 ? (
@@ -290,10 +337,13 @@ function CommandMenu({
             <CommandItem
               value="action sign-out"
               keywords={["Sign out", "log out", "logout"]}
-              onSelect={() => run(() => void signOut())}
+              // Stays open while signing out so the pending state is visible; a failure toasts and keeps it open.
+              onSelect={() => void signOut()}
+              disabled={signingOut}
+              aria-busy={signingOut || undefined}
             >
               <Logout aria-hidden="true" />
-              <span>Sign out</span>
+              <span>{signingOut ? "Signing out…" : "Sign out"}</span>
             </CommandItem>
           </CommandGroup>
         </CommandList>

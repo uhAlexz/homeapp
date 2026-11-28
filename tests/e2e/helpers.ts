@@ -61,6 +61,14 @@ export async function loginViaUi(
   creds: { username: string; password: string } = ADMIN,
 ): Promise<void> {
   await page.goto("/login", { waitUntil: "domcontentloaded" });
+  await submitLoginForm(page, creds);
+}
+
+/** Fills and submits the sign-in form on the current /login page (keeps its ?next=). */
+export async function submitLoginForm(
+  page: Page,
+  creds: { username: string; password: string } = ADMIN,
+): Promise<void> {
   const username = page.getByLabel("Username", { exact: true });
   const password = page.getByLabel("Password", { exact: true });
   const submit = page.getByRole("button", { name: "Sign in" });
@@ -218,10 +226,15 @@ export async function exactBytesFromTitle(locator: Locator): Promise<number> {
  * desktop management pages.
  */
 export function mainNav(page: Page): Locator {
-  // Both navs are labelled "Main"; the inactive one is display:none (dock at md+
-  // on management pages) or not rendered (the mobile sidebar sheet while closed),
-  // and role queries skip hidden elements.
-  return page.getByRole("navigation", { name: "Main" });
+  // The sidebar nav is labelled "Main", the dock "Dock". The inactive one is
+  // display:none (dock at md+ on management pages) or not rendered (the mobile
+  // sidebar sheet while closed), and role queries skip hidden elements.
+  return page.getByRole("navigation", { name: /^(Main|Dock)$/ });
+}
+
+/** The glass dock's nav landmark (Home at every breakpoint, management pages below md). */
+export function dockNav(page: Page): Locator {
+  return page.getByRole("navigation", { name: "Dock", exact: true });
 }
 
 /**

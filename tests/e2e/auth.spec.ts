@@ -8,6 +8,7 @@ import {
   pathIs,
   saveScreenshot,
   signOutViaUi,
+  submitLoginForm,
 } from "./helpers";
 
 test.describe("auth", () => {
@@ -19,6 +20,21 @@ test.describe("auth", () => {
     await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
     await expectNoHorizontalOverflow(page, "/login");
     await saveScreenshot(page, testInfo, "login");
+  });
+
+  test("signed-out deep link returns to the page after signing in", async ({ anonContext }) => {
+    const page = await (await anonContext()).newPage();
+    await page.goto("/projects");
+    // The proxy remembers the destination in ?next= (no expired notice: there was no session).
+    await expect(page).toHaveURL(
+      (url) => url.pathname === "/login" && url.searchParams.get("next") === "/projects",
+    );
+    expect(new URL(page.url()).search).toBe("?next=%2Fprojects");
+    await expect(page.getByText("Your session expired", { exact: false })).toHaveCount(0);
+
+    await submitLoginForm(page);
+    await page.waitForURL(pathIs("/projects"), { timeout: 20_000 });
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Projects");
   });
 
   test("bad password shows an error", async ({ anonContext, consoleGuard }) => {

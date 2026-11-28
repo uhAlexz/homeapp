@@ -68,16 +68,14 @@ test.describe("pwa", () => {
   });
 
   test.describe("in the browser", () => {
-    // Needs a real service worker (fixtures.ts blocks them by default because
-    // the app reloads itself when a worker first activates).
+    // Needs a real service worker (fixtures.ts blocks them by default).
     test.use({ serviceWorkers: "allow" });
 
     test("service worker controls the page after reload", async ({ page }) => {
       await page.goto("/");
       await expect(page).toHaveURL(pathIs("/"));
 
-      // The app may reload itself once the new worker activates
-      // (sw-register.tsx), so evaluations are retried through navigations.
+      // Activation is async; evaluations are retried until the worker is ready.
       await expect
         .poll(
           () =>
@@ -92,8 +90,8 @@ test.describe("pwa", () => {
         .toBe("activated");
 
       await page.waitForLoadState("load");
-      // Tolerate the app's own one-time reload interrupting ours.
-      await page.reload().catch(() => page.waitForLoadState("load"));
+      // sw-register.tsx never reloads on its own any more (it shows a toast).
+      await page.reload();
       await expect
         .poll(
           () => page.evaluate(() => navigator.serviceWorker.controller !== null).catch(() => false),

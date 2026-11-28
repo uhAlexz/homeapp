@@ -64,7 +64,7 @@ export function IconPicker({
           id={`${idPrefix}-icon-search`}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Search icons..."
+          placeholder="Search icons…"
           aria-label="Search icons"
           autoComplete="off"
         />

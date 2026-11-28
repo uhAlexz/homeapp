@@ -1,6 +1,7 @@
 import type { Locator, Page } from "@playwright/test";
 import { test, expect } from "./fixtures";
 import {
+  dockNav,
   expectNoHorizontalOverflow,
   INSTANCE_TITLE,
   isDesktop,
@@ -96,6 +97,8 @@ test.describe("navigation", () => {
       // Home has no sidebar: the dock is the main nav.
       const dock = mainNav(page);
       await expect(dock).toHaveAttribute("data-testid", "dock");
+      await expect(dockNav(page)).toBeVisible();
+      await expect(page.getByRole("navigation", { name: "Main", exact: true })).toHaveCount(0);
       await expect(page.getByTestId("sidebar-instance")).toHaveCount(0);
       await expect(dock.getByRole("link")).toHaveCount(DOCK.length);
       await expect(dock.getByTestId("dock-search")).toBeVisible();
@@ -112,6 +115,9 @@ test.describe("navigation", () => {
       await expect(page.getByTestId("dock")).toBeHidden();
       const nav = mainNav(page);
       await expect(nav).not.toHaveAttribute("data-testid", "dock");
+      // The sidebar nav is the "Main" landmark; the hidden dock is out of the a11y tree.
+      await expect(page.getByRole("navigation", { name: "Main", exact: true })).toBeVisible();
+      await expect(dockNav(page)).toHaveCount(0);
       for (const group of ["Home", "Modules", "Settings"]) {
         await expect(page.locator('[data-sidebar="group-label"]', { hasText: group }).first()).toBeVisible();
       }
@@ -152,6 +158,7 @@ test.describe("navigation", () => {
     const dock = page.getByTestId("dock");
     await expect(dock).toBeVisible();
     await expect(mainNav(page)).toHaveAttribute("data-testid", "dock");
+    await expect(dockNav(page)).toBeVisible();
     await expect(dock.getByRole("link")).toHaveCount(DOCK.length);
     await expect(dock.getByTestId("dock-search")).toBeVisible();
 
@@ -163,8 +170,8 @@ test.describe("navigation", () => {
           await target.click();
         }
         await assertPage(page, dest);
-        await expect(page.getByTestId("dock")).toBeVisible();
-        await assertActive(page.getByTestId("dock"), link);
+        await expect(dockNav(page)).toBeVisible();
+        await assertActive(dockNav(page), link);
         await saveScreenshot(page, testInfo, dest.name);
       });
     }
@@ -202,6 +209,49 @@ test.describe("navigation", () => {
       await page.keyboard.press("Escape");
       await expect(sheet).toBeHidden();
     });
+  });
+
+  test("skip link is the first tab stop and jumps to the content", async ({ page }, testInfo) => {
+    test.skip(!isDesktop(testInfo), "keyboard navigation is a desktop affordance");
+    for (const dest of [HOME, PROJECTS]) {
+      await test.step(dest.name, async () => {
+        await page.goto(dest.path);
+        await assertPage(page, dest);
+        const skip = page.getByRole("link", { name: "Skip to content" });
+        await waitForHydration(skip);
+        // Start from the document, not from wherever the last step left focus.
+        await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+        await page.keyboard.press("Tab");
+        await expect(skip).toBeFocused();
+        await expect(skip).toBeVisible();
+        await page.keyboard.press("Enter");
+        // Exactly one <main> landmark per page, and it receives focus.
+        await expect(page.getByRole("main")).toHaveCount(1);
+        await expect(page.getByRole("main")).toBeFocused();
+      });
+    }
+  });
+
+  test("unknown URLs show the branded 404", async ({ page, consoleGuard }, testInfo) => {
+    // Chromium logs the 404 document response itself as a console error
+    // ("Failed to load resource: … status of 404"). That's the page working as intended.
+    consoleGuard.allow(
+      /Failed to load resource: the server responded with a status of 404/,
+      "expected 404 document response for /does-not-exist",
+    );
+    const res = await page.goto("/does-not-exist");
+    expect(res?.status()).toBe(404);
+    const notFound = page.getByTestId("not-found");
+    await expect(notFound).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Page not found");
+    await expectNoHorizontalOverflow(page, "/does-not-exist");
+    await saveScreenshot(page, testInfo, "not-found");
+
+    const back = notFound.getByRole("link", { name: "Back to Home" });
+    await waitForHydration(back);
+    await back.click();
+    await expect(page).toHaveURL(pathIs("/"));
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(INSTANCE_TITLE);
   });
 
   test("command menu opens with ⌘K and navigates", async ({ page }, testInfo) => {

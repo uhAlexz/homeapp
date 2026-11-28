@@ -92,9 +92,9 @@ async function waitForHydration(locator, timeout = 20000) {
 }
 
 /**
- * Lets the service worker install and take control before the flow starts:
- * src/components/sw-register.tsx reloads the page once a fresh worker activates,
- * and a screenshot taken mid-reload can hang in Chromium.
+ * Lets the service worker install and take control before the flow starts, so
+ * every later page load in this context is served through it (the first install
+ * is not an "update", so sw-register.tsx shows no toast).
  */
 async function primeServiceWorker(page) {
   await page.goto(`${BASE}/offline`, { waitUntil: "load" });
@@ -106,8 +106,6 @@ async function primeServiceWorker(page) {
     if (controlled) break;
     await new Promise((r) => setTimeout(r, 200));
   }
-  await page.waitForLoadState("load");
-  await page.waitForTimeout(300); // the one-time reload, if any, has started by now
   await page.waitForLoadState("load");
 }
 

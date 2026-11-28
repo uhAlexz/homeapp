@@ -35,7 +35,24 @@ export function breadcrumbsFor(pathname: string): NavLink[] {
     return [{ title: "Modules", href: MODULE_NAV[0]?.href ?? "/" }, ...(mod ? [mod] : [])];
   }
   const top = HOME_NAV.find((l) => l.href !== "/" && pathname.startsWith(l.href));
-  return top ? [top] : [];
+  if (top) return [top];
+  // Unknown top-level route: title-case its first segment ("/system-logs/x" → "System logs").
+  const segment = pathname.split("/").find(Boolean);
+  if (!segment) return [];
+  return [{ title: titleFromSegment(segment), href: `/${segment}` }];
+}
+
+function titleFromSegment(segment: string): string {
+  let text = segment;
+  try {
+    text = decodeURIComponent(segment);
+  } catch {
+    // Malformed escape: show it as is.
+  }
+  const words = text.replace(/[-_]+/g, " ").trim();
+  if (!words) return segment;
+  // Sentence case, per the copy rules.
+  return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
 /** Whether a nav link should render as active for the current pathname. */

@@ -76,6 +76,23 @@ export function formatWhen(iso: string): string {
   return new Date(iso).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 }
 
+const RELATIVE = new Intl.RelativeTimeFormat("en", { numeric: "auto", style: "long" });
+
+/** "Scanned just now" / "Scanned 5 minutes ago" / "Scanned 2 hours ago" (relative, for the header). */
+export function scannedAgoLabel(scannedAt: string, now: number): string {
+  const diff = Math.max(0, now - new Date(scannedAt).getTime());
+  if (!Number.isFinite(diff) || diff < 60_000) return "Scanned just now";
+  const minutes = Math.floor(diff / 60_000);
+  if (minutes < 60) return `Scanned ${RELATIVE.format(-minutes, "minute")}`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `Scanned ${RELATIVE.format(-hours, "hour")}`;
+  return `Scanned ${RELATIVE.format(-Math.floor(hours / 24), "day")}`;
+}
+
+/** Hint under failed cleanup items: why things get skipped and what to do. */
+export const FAILED_ITEMS_HINT =
+  "Items still in use are skipped. Stop the container that uses it, then scan again.";
+
 export function scannedLabel(scannedAt: string, now: number): string {
   const at = new Date(scannedAt);
   if (now - at.getTime() < 60_000) return "Scanned just now";

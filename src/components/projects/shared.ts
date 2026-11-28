@@ -1,40 +1,41 @@
 import { toast } from "sonner";
 import { Restart, Start, Stop, type IconComponent } from "@/components/icons";
 import type { StatusDotStatus } from "@/components/status-dot";
+import { apiFetch, type ApiResult } from "@/lib/api-client";
 import type { ContainerState, ContainerSummary, ProjectGroup } from "@/lib/docker/types";
 
 // ---------------------------------------------------------------------------
-// Fetch helper
+// Fetch helpers (all requests go through the shared apiFetch: 401 → /login)
 // ---------------------------------------------------------------------------
 
-export type Outcome<T> = { ok: true; data: T } | { ok: false; error: string };
+export { apiFetch, OFFLINE_MESSAGE } from "@/lib/api-client";
+export type { ApiResult } from "@/lib/api-client";
 
-export const OFFLINE_MESSAGE = "Couldn't reach Home. Check your connection and try again.";
-
-/** JSON fetch that never throws: server `{ error }` bodies become `{ ok: false, error }`. */
-export async function api<T>(url: string, init?: RequestInit): Promise<Outcome<T>> {
-  try {
-    const res = await fetch(url, { cache: "no-store", ...init });
-    const data: unknown = await res.json().catch(() => null);
-    if (!res.ok) {
-      const error =
-        data && typeof data === "object" && "error" in data && typeof data.error === "string"
-          ? data.error
-          : `Request failed (${res.status}).`;
-      return { ok: false, error };
-    }
-    return { ok: true, data: data as T };
-  } catch {
-    return { ok: false, error: OFFLINE_MESSAGE };
-  }
+/**
+ * Toast a failed request. Skips 401s: apiFetch already toasts "session expired" and
+ * redirects to /login. `prefix` says what failed ("Couldn't delete Media.").
+ */
+export function toastFailure(out: Extract<ApiResult<unknown>, { ok: false }>, prefix?: string): void {
+  if (out.status === 401) return;
+  toast.error(prefix ? `${prefix} ${out.error}` : out.error);
 }
 
-export function jsonInit(method: string, body: unknown): RequestInit {
-  return {
-    method,
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  };
+// ---------------------------------------------------------------------------
+// Unsaved changes (env editor, settings form, folder assignment)
+// ---------------------------------------------------------------------------
+
+/** Which form in the detail sheet holds unsaved edits. One tab is mounted at a time. */
+export type DirtySource = "environment" | "settings" | "containers";
+
+export function discardMessage(source: DirtySource, projectName: string): string {
+  switch (source) {
+    case "environment":
+      return `Your edits to the environment of ${projectName} haven't been saved.`;
+    case "settings":
+      return `Your changes to the settings of ${projectName} haven't been saved.`;
+    default:
+      return `Your container selection for ${projectName} hasn't been saved.`;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -67,38 +68,110 @@ export function isStoppedState(state: ContainerState): boolean {
   return state === "exited" || state === "created" || state === "dead";
 }
 
+/**
+ * Why an action button is disabled, or null when it's usable. `scope` picks the wording:
+ * a whole project/group ("All containers are already running") or a single container.
+ */
+export function disabledReason(
+  action: ContainerAction,
+  containers: readonly Pick<ContainerSummary, "state">[],
+  scope: "group" | "container" = "group",
+): string | null {
+  if (containers.length === 0) return "No containers in this project";
+  if (action === "start" && containers.every((c) => c.state === "running")) {
+    return scope === "group" ? "All containers are already running" : "Already running";
+  }
+  if (action === "stop" && containers.every((c) => isStoppedState(c.state))) {
+    return scope === "group" ? "Nothing is running" : "Not running";
+  }
+  return null;
+}
+
 /** True when the action would be a no-op for every container (or there are none). */
 export function actionDisabled(
   action: ContainerAction,
   containers: readonly Pick<ContainerSummary, "state">[],
 ): boolean {
-  if (containers.length === 0) return true;
-  if (action === "start") return containers.every((c) => c.state === "running");
-  if (action === "stop") return containers.every((c) => isStoppedState(c.state));
-  return false;
+  return disabledReason(action, containers) !== null;
 }
 
+/** Mirrors ContainerActionResult in src/lib/projects/service.ts. */
+interface ActionResult {
+  id: string;
+  ok: boolean;
+  skipped?: boolean;
+  error?: string;
+}
+
+function sentence(text: string): string {
+  const t = text.trim().replace(/[.\s]+$/, "");
+  return t ? `${t}.` : "Docker request failed.";
+}
+
+function describeFailures(failures: ActionResult[], nameOf: (id: string) => string): string {
+  const first = failures[0];
+  const firstError = sentence(first.error ?? "");
+  if (failures.length === 1) return `${nameOf(first.id)} failed: ${firstError}`;
+  const names = failures.slice(0, 2).map((f) => nameOf(f.id));
+  const rest = failures.length - names.length;
+  const who = rest > 0 ? `${names.join(", ")} and ${rest} more` : names.join(" and ");
+  const sameError = failures.every((f) => (f.error ?? "") === (first.error ?? ""));
+  return sameError ? `${who} failed: ${firstError}` : `${who} failed. First error: ${firstError}`;
+}
+
+const FAILURE_TOAST_MS = 10_000;
+
 /**
- * POST /api/containers/actions and toast the outcome ("Started Media", "Stopped Media, 1 failed").
- * Returns true when the request itself succeeded.
+ * POST /api/containers/actions and toast the outcome from the per-container results:
+ * - everything that needed doing worked → "Started Media"
+ * - some failed → "Started 3 of 4 in Immich. immich-machine-learning failed: …"
+ * - all failed → error toast "Couldn't start Immich. …"
+ * Skipped no-ops (already running/stopped) count as neither success nor failure.
+ * Returns true when the request itself went through (so the caller should refresh).
  */
 export async function runContainerAction(
   action: ContainerAction,
-  ids: string[],
+  containers: readonly Pick<ContainerSummary, "id" | "name">[],
   subject: string,
 ): Promise<boolean> {
-  if (ids.length === 0) return false;
-  const out = await api<{ results: { ok: boolean; error?: string }[] }>(
-    "/api/containers/actions",
-    jsonInit("POST", { action, ids }),
-  );
+  if (containers.length === 0) return false;
+  const verb = ACTION_LABEL[action].toLowerCase();
+  const out = await apiFetch<{ results: ActionResult[] }>("/api/containers/actions", {
+    json: { action, ids: containers.map((c) => c.id) },
+  });
   if (!out.ok) {
-    toast.error(out.error);
+    toastFailure(out, `Couldn't ${verb} ${subject}.`);
     return false;
   }
-  const failed = out.data.results.filter((r) => !r.ok).length;
-  if (failed === 0) toast.success(`${ACTION_DONE[action]} ${subject}`);
-  else toast.warning(`${ACTION_DONE[action]} ${subject}, ${failed} failed`);
+
+  const names = new Map<string, string>();
+  for (const c of containers) {
+    names.set(c.id, c.name);
+    names.set(c.name, c.name);
+  }
+  const nameOf = (id: string) => names.get(id) ?? id.slice(0, 12);
+
+  const results = out.data?.results ?? [];
+  const attempted = results.filter((r) => !r.skipped);
+  const failures = attempted.filter((r) => !r.ok);
+  const succeeded = attempted.length - failures.length;
+
+  if (failures.length === 0) {
+    toast.success(`${ACTION_DONE[action]} ${subject}`);
+  } else if (succeeded > 0) {
+    toast.warning(
+      `${ACTION_DONE[action]} ${succeeded} of ${attempted.length} in ${subject}. ${describeFailures(failures, nameOf)}`,
+      { duration: FAILURE_TOAST_MS },
+    );
+  } else if (attempted.length === 1) {
+    toast.error(`Couldn't ${verb} ${nameOf(failures[0].id)}: ${sentence(failures[0].error ?? "")}`, {
+      duration: FAILURE_TOAST_MS,
+    });
+  } else {
+    toast.error(`Couldn't ${verb} ${subject}. ${describeFailures(failures, nameOf)}`, {
+      duration: FAILURE_TOAST_MS,
+    });
+  }
   return true;
 }
 

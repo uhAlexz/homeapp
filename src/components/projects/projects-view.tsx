@@ -6,6 +6,16 @@ import { toast } from "sonner";
 import { Close, Folder, Plus, Projects, Search, Warning } from "@/components/icons";
 import { PageBody, PageHeader } from "@/components/page-header";
 import { StatusDot } from "@/components/status-dot";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import {
   InputGroup,
@@ -23,21 +33,33 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { Toggle } from "@/components/ui/toggle";
 import type { ProjectGroup } from "@/lib/docker/types";
+import { useBeforeUnload } from "@/lib/api-client";
 import type { ProjectsOverview } from "@/lib/projects/service";
 import { cn } from "@/lib/utils";
-import { EmptyState } from "./parts";
+import { EmptyState, Spinner } from "./parts";
 import { ProjectCard } from "./project-card";
-import { ImportComposeDialog, NewFolderDialog } from "./project-dialogs";
+import { ImportComposeDialog, NewFolderDialog, type CreatedProject } from "./project-dialogs";
 import { ProjectSheet } from "./project-sheet";
 import {
-  api,
-  jsonInit,
+  apiFetch,
+  discardMessage,
   parseTab,
   runContainerAction,
+  toastFailure,
   writeSearchParams,
   type ContainerAction,
   type DetailTab,
+  type DirtySource,
 } from "./shared";
+
+/** A navigation held back by the "Discard unsaved changes?" prompt. */
+interface PendingNav {
+  run: () => void;
+  source: DirtySource;
+  projectName: string;
+}
+
+const HIGHLIGHT_MS = 2_500;
 
 type KindFilter = "all" | "compose" | "folders" | "unsorted";
 type SortKey = "name" | "status" | "cpu" | "memory";
@@ -127,18 +149,46 @@ export function ProjectsView() {
   const [sort, setSort] = useState<SortKey>("name");
   const [status, setStatus] = useState<StatusFilter>("all");
   const [pending, setPending] = useState<Record<string, ContainerAction>>({});
+  /** Group keys with a "Save as project" request in flight. */
+  const [savingAuto, setSavingAuto] = useState<ReadonlySet<string>>(() => new Set());
+  /** Card briefly outlined after it was created/saved outside the sheet. */
+  const [highlightKey, setHighlightKey] = useState<string | null>(null);
+  const [retrying, setRetrying] = useState(false);
+  /** Unsaved form in the detail sheet (reported by EnvEditor / ProjectSettings / FolderContainers). */
+  const [dirty, setDirty] = useState<DirtySource | null>(null);
+  const [navPrompt, setNavPrompt] = useState<PendingNav | null>(null);
+  const [navPromptOpen, setNavPromptOpen] = useState(false);
   /** True when this page pushed the `?open=` history entry (so closing can go back). */
   const pushedRef = useRef(false);
+  /** Request ordering: a slow, older poll must not overwrite a newer result. */
+  const seqRef = useRef(0);
+  const appliedRef = useRef(0);
 
-  const refresh = useCallback(async () => {
-    const out = await api<ProjectsOverview>("/api/projects");
+  useBeforeUnload(dirty !== null);
+
+  const refresh = useCallback(async (): Promise<boolean> => {
+    const seq = ++seqRef.current;
+    const out = await apiFetch<ProjectsOverview>("/api/projects");
+    if (seq < appliedRef.current) return out.ok;
+    appliedRef.current = seq;
     if (out.ok) {
       setOverview(out.data);
       setLoadError(null);
     } else {
       setLoadError(out.error);
     }
+    return out.ok;
   }, []);
+
+  const reportDirty = useCallback((source: DirtySource, isDirty: boolean) => {
+    setDirty((prev) => (isDirty ? source : prev === source ? null : prev));
+  }, []);
+
+  useEffect(() => {
+    if (!highlightKey) return;
+    const t = window.setTimeout(() => setHighlightKey(null), HIGHLIGHT_MS);
+    return () => window.clearTimeout(t);
+  }, [highlightKey]);
 
   useEffect(() => {
     // refresh() is invoked via .then so setState never runs synchronously
@@ -184,21 +234,46 @@ export function ProjectsView() {
       .sort(compareGroups(sort));
   }, [groups, kind, status, query, sort]);
 
+  // -- Unsaved changes guard ---------------------------------------------------
+
+  /** Run `go` now, or ask "Discard unsaved changes?" first when a sheet form is dirty. */
+  function guard(go: () => void) {
+    if (!dirty) {
+      go();
+      return;
+    }
+    setNavPrompt({ run: go, source: dirty, projectName: openGroup?.name ?? "this project" });
+    setNavPromptOpen(true);
+  }
+
+  function discardAndContinue() {
+    const prompt = navPrompt;
+    setNavPromptOpen(false);
+    setDirty(null);
+    prompt?.run();
+  }
+
   // -- URL state -------------------------------------------------------------
 
   function openDetail(key: string, nextTab?: DetailTab) {
-    const alreadyOpen = new URLSearchParams(window.location.search).has("open");
-    writeSearchParams(
-      (p) => {
-        p.set("open", key);
-        if (nextTab && nextTab !== "containers") p.set("tab", nextTab);
-        else p.delete("tab");
-        p.delete("container");
-        p.delete("new");
-      },
-      alreadyOpen ? "replace" : "push",
-    );
-    if (!alreadyOpen) pushedRef.current = true;
+    const current = new URLSearchParams(window.location.search).get("open");
+    const go = () => {
+      const alreadyOpen = new URLSearchParams(window.location.search).has("open");
+      writeSearchParams(
+        (p) => {
+          p.set("open", key);
+          if (nextTab && nextTab !== "containers") p.set("tab", nextTab);
+          else p.delete("tab");
+          p.delete("container");
+          p.delete("new");
+        },
+        alreadyOpen ? "replace" : "push",
+      );
+      if (!alreadyOpen) pushedRef.current = true;
+    };
+    // Switching the sheet to another project would drop its unsaved form.
+    if (current && current !== key) guard(go);
+    else go();
   }
 
   function closeDetail() {
@@ -242,10 +317,9 @@ export function ProjectsView() {
   // -- Mutations -------------------------------------------------------------
 
   async function runGroupAction(action: ContainerAction, g: ProjectGroup) {
-    const ids = g.containers.map((c) => c.id);
-    if (ids.length === 0) return;
+    if (g.containers.length === 0) return;
     setPending((prev) => ({ ...prev, [g.key]: action }));
-    const ok = await runContainerAction(action, ids, g.name);
+    const ok = await runContainerAction(action, g.containers, g.name);
     setPending((prev) => {
       const next = { ...prev };
       delete next[g.key];
@@ -255,25 +329,50 @@ export function ProjectsView() {
   }
 
   async function saveAutoGroup(g: ProjectGroup) {
-    const out = await api<{ project: { id: string } }>(
-      "/api/projects",
-      jsonInit("POST", {
+    if (savingAuto.has(g.key)) return;
+    setSavingAuto((prev) => new Set(prev).add(g.key));
+    const out = await apiFetch<{ project: { id: string; name: string } }>("/api/projects", {
+      json: {
         type: "compose",
         name: g.name,
         composeProject: g.composeProject,
         ...(g.composePath ? { composePath: g.composePath } : {}),
-      }),
-    );
+      },
+    });
+    // Refresh before clearing the pending flag so the card/sheet swap straight to the project.
+    if (out.ok) await refresh();
+    setSavingAuto((prev) => {
+      const next = new Set(prev);
+      next.delete(g.key);
+      return next;
+    });
     if (!out.ok) {
-      toast.error(out.error);
+      toastFailure(out, `Couldn't save ${g.name} as a project.`);
       return;
     }
-    toast.success(`Saved ${g.name} as a project`);
-    // The auto group's key disappears; keep the sheet on the new project.
+    const id = out.data.project.id;
     if (new URLSearchParams(window.location.search).get("open") === g.key) {
-      writeSearchParams((p) => p.set("open", out.data.project.id));
+      // The auto group's key disappears; keep the sheet on the new project.
+      writeSearchParams((p) => p.set("open", id));
+      toast.success(`Saved ${g.name} as a project`);
+    } else {
+      setHighlightKey(id);
+      toast.success(`Saved ${g.name} as a project`, {
+        action: { label: "Open", onClick: () => openDetail(id) },
+      });
     }
-    void refresh();
+  }
+
+  /** Import / new folder succeeded: show it and open its detail sheet. */
+  async function onCreated(project: CreatedProject) {
+    await refresh();
+    openDetail(project.id);
+  }
+
+  async function retry() {
+    setRetrying(true);
+    await refresh();
+    setRetrying(false);
   }
 
   function clearFilters() {
@@ -295,7 +394,13 @@ export function ProjectsView() {
         title="Couldn't load projects"
         description={loadError}
         action={
-          <Button variant="outline" className={CONTROL_H} onClick={() => void refresh()}>
+          <Button
+            variant="outline"
+            className={cn(CONTROL_H, "gap-1.5")}
+            disabled={retrying}
+            onClick={() => void retry()}
+          >
+            {retrying ? <Spinner /> : null}
             Try again
           </Button>
         }
@@ -355,6 +460,8 @@ export function ProjectsView() {
             key={g.key}
             group={g}
             pending={pending[g.key]}
+            savingAuto={savingAuto.has(g.key)}
+            highlighted={highlightKey === g.key}
             onAction={(a) => void runGroupAction(a, g)}
             onOpen={(t) => openDetail(g.key, t)}
             onSaveAuto={g.kind === "auto" ? () => void saveAutoGroup(g) : undefined}
@@ -425,7 +532,7 @@ export function ProjectsView() {
                     setQuery("");
                   }
                 }}
-                placeholder="Filter projects or containers..."
+                placeholder="Filter projects or containers…"
                 aria-label="Search projects"
                 autoComplete="off"
                 spellCheck={false}
@@ -478,6 +585,29 @@ export function ProjectsView() {
           </div>
         </div>
 
+        {overview && loadError ? (
+          <div
+            role="status"
+            data-testid="projects-refresh-error"
+            className="flex items-center gap-2.5 rounded-lg border border-border bg-card py-1.5 pr-1.5 pl-3 text-sm text-muted-foreground"
+          >
+            <Warning size={16} aria-hidden className="shrink-0 text-status-error" />
+            <span className="min-w-0 flex-1" title={loadError}>
+              Couldn&apos;t refresh. Showing the last known state.
+            </span>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-8 shrink-0 gap-1.5 max-md:h-11"
+              disabled={retrying}
+              onClick={() => void retry()}
+            >
+              {retrying ? <Spinner /> : null}
+              Retry
+            </Button>
+          </div>
+        ) : null}
+
         {unreachable && groups.length > 0 ? (
           <div
             role="status"
@@ -503,28 +633,57 @@ export function ProjectsView() {
       <ImportComposeDialog
         open={newParam === "compose"}
         onOpenChange={(v) => setNewDialog(v ? "compose" : null)}
-        onDone={() => void refresh()}
+        onCreated={(p) => void onCreated(p)}
       />
       <NewFolderDialog
         open={newParam === "folder"}
         onOpenChange={(v) => setNewDialog(v ? "folder" : null)}
-        onDone={() => void refresh()}
+        onCreated={(p) => void onCreated(p)}
       />
 
       <ProjectSheet
         group={openGroup}
-        loading={overview === null}
+        loading={overview === null && !loadError}
+        loadError={overview === null ? loadError : null}
+        retrying={retrying}
+        onRetry={() => void retry()}
         allContainers={allContainers}
         open={openKey !== null}
         tab={tab}
         logContainer={logContainer}
-        onTabChange={setTab}
+        onTabChange={(next) => {
+          if (next !== tab) guard(() => setTab(next));
+        }}
         onLogContainerChange={setLogContainer}
-        onShowLogs={showLogs}
-        onClose={closeDetail}
+        onShowLogs={(id) => guard(() => showLogs(id))}
+        onClose={(opts) => (opts?.force ? closeDetail() : guard(closeDetail))}
         onChanged={() => void refresh()}
+        onDirtyChange={reportDirty}
+        savingAuto={openGroup ? savingAuto.has(openGroup.key) : false}
         onSaveAuto={openGroup?.kind === "auto" ? () => void saveAutoGroup(openGroup) : undefined}
       />
+
+      <AlertDialog
+        open={navPromptOpen}
+        onOpenChange={(v) => {
+          if (!v) setNavPromptOpen(false);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Discard unsaved changes?</AlertDialogTitle>
+            <AlertDialogDescription>
+              {navPrompt ? discardMessage(navPrompt.source, navPrompt.projectName) : null}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Keep editing</AlertDialogCancel>
+            <AlertDialogAction variant="destructive" onClick={discardAndContinue}>
+              Discard changes
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </>
   );
 }

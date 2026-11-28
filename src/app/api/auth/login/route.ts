@@ -47,8 +47,13 @@ export async function POST(req: NextRequest) {
   const ip = clientIp(req);
   const limit = checkLoginRateLimit(ip, username);
   if (!limit.allowed) {
+    const minutes = Math.max(1, Math.ceil(limit.retryAfterSec / 60));
     return NextResponse.json(
-      { error: "Too many attempts. Try again later." },
+      {
+        error: `Too many attempts. Try again in ${minutes} ${minutes === 1 ? "minute" : "minutes"}.`,
+        // Mirrors the Retry-After header for clients that only read the body.
+        retryAfter: limit.retryAfterSec,
+      },
       { status: 429, headers: { "Retry-After": String(limit.retryAfterSec) } },
     );
   }

@@ -5,7 +5,7 @@ import { users } from "@/lib/db/schema";
 import { getInstanceSettings } from "@/lib/db/settings";
 import { SESSION_COOKIE, getSessionUser } from "@/lib/auth/session";
 import { AUTH_GLASS, AuthScreen } from "@/components/auth/auth-screen";
-import { LoginForm } from "@/components/login-form";
+import { LoginForm, type LoginNotice } from "@/components/login-form";
 import { Logo } from "@/components/logo";
 import { Wallpaper } from "@/components/wallpaper";
 
@@ -13,7 +13,19 @@ export const dynamic = "force-dynamic";
 
 export const metadata = { title: "Sign in" };
 
-export default async function LoginPage() {
+type SearchParams = Record<string, string | string[] | undefined>;
+
+function first(v: string | string[] | undefined): string | undefined {
+  return Array.isArray(v) ? v[0] : v;
+}
+
+export default async function LoginPage({ searchParams }: { searchParams: Promise<SearchParams> }) {
+  const params = await searchParams;
+  // `next` is validated client-side (safeNextPath) before it's used.
+  const next = first(params.next) ?? null;
+  const notice: LoginNotice =
+    first(params.changed) === "1" ? "changed" : first(params.expired) === "1" ? "expired" : null;
+
   const db = getDb();
   const existing = await db.select({ id: users.id }).from(users).limit(1);
   if (existing.length === 0) redirect("/onboarding");
@@ -46,7 +58,7 @@ export default async function LoginPage() {
               {settings.loginMessage}
             </p>
           ) : null}
-          <LoginForm />
+          <LoginForm next={next} notice={notice} />
         </div>
       </div>
     </AuthScreen>

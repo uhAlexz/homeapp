@@ -4,7 +4,13 @@ import {
   requireApiUser,
   assertSameOrigin,
 } from "@/lib/auth/guards";
-import { setLoginBackgroundUpload, updateInstanceSettings } from "@/lib/db/settings";
+import {
+  getInstanceSettings,
+  parseLoginBackground,
+  setLoginBackgroundUpload,
+  updateInstanceSettings,
+} from "@/lib/db/settings";
+import { DEFAULT_WALLPAPER } from "@/lib/constants";
 import { deleteUpload, MAX_UPLOAD_BYTES, saveUploadImage, UploadError } from "@/lib/uploads";
 import { normalizeWallpaperId } from "@/lib/wallpapers";
 
@@ -32,7 +38,10 @@ export async function POST(req: NextRequest) {
     if (!id) {
       return NextResponse.json({ error: "Unknown background preset" }, { status: 400 });
     }
+    const before = parseLoginBackground((await getInstanceSettings()).loginBackground);
     const settings = await updateInstanceSettings({ loginBackgroundPreset: id });
+    // A preset replaces an uploaded wallpaper: don't leave the old file behind.
+    if (before.kind === "file") deleteUpload(before.file);
     return NextResponse.json({ ok: true, settings });
   }
 
@@ -55,7 +64,8 @@ export async function POST(req: NextRequest) {
     const stored = saveUploadImage(file.name, data);
     const previous = await setLoginBackgroundUpload(stored);
     deleteUpload(previous);
-    return NextResponse.json({ ok: true });
+    const settings = await getInstanceSettings();
+    return NextResponse.json({ ok: true, settings });
   } catch (err) {
     if (err instanceof UploadError) {
       return NextResponse.json({ error: err.message }, { status: err.status });
@@ -63,4 +73,25 @@ export async function POST(req: NextRequest) {
     console.error("login background upload failed", err);
     return NextResponse.json({ error: "Upload failed" }, { status: 500 });
   }
+}
+
+/**
+ * Remove the uploaded wallpaper: revert to the default preset and delete the file from disk.
+ * Responds with the updated settings. A no-op when the wallpaper isn't an upload.
+ */
+export async function DELETE(req: NextRequest) {
+  const forbidden = assertSameOrigin(req);
+  if (forbidden) return forbidden;
+
+  const auth = await requireApiUser(req);
+  if (isAuthError(auth)) return auth;
+
+  const before = await getInstanceSettings();
+  const parsed = parseLoginBackground(before.loginBackground);
+  if (parsed.kind !== "file") {
+    return NextResponse.json({ ok: true, settings: before });
+  }
+  const settings = await updateInstanceSettings({ loginBackgroundPreset: DEFAULT_WALLPAPER });
+  deleteUpload(parsed.file);
+  return NextResponse.json({ ok: true, settings });
 }

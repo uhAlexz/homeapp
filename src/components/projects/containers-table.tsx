@@ -36,17 +36,17 @@ import {
 } from "@/components/ui/table";
 import type { ContainerSummary } from "@/lib/docker/types";
 import { formatBytes, formatPercent } from "@/lib/format";
-import { EmptyState, Spinner } from "./parts";
+import { EmptyState, Spinner, useReportDirty } from "./parts";
 import {
   ACTION_ICON,
   ACTION_LABEL,
   CONTAINER_ACTIONS,
-  actionDisabled,
-  api,
+  apiFetch,
   containerStateLabel,
   containerStats,
   containerStatus,
-  jsonInit,
+  disabledReason,
+  toastFailure,
   type ContainerAction,
 } from "./shared";
 
@@ -159,17 +159,23 @@ export function ContainersTable({
                         {pending?.endsWith(`:${c.id}`) ? <Spinner /> : <More size={16} aria-hidden />}
                       </Button>
                     </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end" className="w-44">
+                    <DropdownMenuContent align="end" className="w-56">
                       {CONTAINER_ACTIONS.map((action) => {
                         const Icon = ACTION_ICON[action];
+                        const reason = disabledReason(action, [c], "container");
                         return (
                           <DropdownMenuItem
                             key={action}
-                            disabled={busy || actionDisabled(action, [c])}
+                            disabled={busy || reason !== null}
                             onSelect={() => onAction(action, c)}
                           >
                             <Icon size={16} aria-hidden />
                             {ACTION_LABEL[action]}
+                            {reason && !busy ? (
+                              <span className="ml-auto text-xs text-muted-foreground">
+                                {reason}
+                              </span>
+                            ) : null}
                           </DropdownMenuItem>
                         );
                       })}
@@ -196,16 +202,23 @@ export function ContainersTable({
 
 export function FolderContainers({
   projectId,
+  projectName,
   assigned,
   all,
   onSaved,
+  onDirtyChange,
 }: {
   projectId: string;
+  projectName: string;
   assigned: ReadonlySet<string>;
   all: ContainerSummary[];
   onSaved: () => void;
+  /** Lifted to the sheet so closing / switching tabs can ask before discarding edits. */
+  onDirtyChange?: (dirty: boolean) => void;
 }) {
   const [checked, setChecked] = useState<Set<string>>(() => new Set(assigned));
+  /** Last saved membership; updated on save so the form is clean before the next poll. */
+  const [baseline, setBaseline] = useState<ReadonlySet<string>>(() => new Set(assigned));
   const [query, setQuery] = useState("");
   const [saving, setSaving] = useState(false);
 
@@ -230,7 +243,8 @@ export function FolderContainers({
         : false;
 
   const dirty =
-    checked.size !== assigned.size || [...checked].some((name) => !assigned.has(name));
+    checked.size !== baseline.size || [...checked].some((name) => !baseline.has(name));
+  useReportDirty(dirty, onDirtyChange);
 
   function toggle(name: string, on: boolean) {
     setChecked((prev) => {
@@ -253,17 +267,20 @@ export function FolderContainers({
   }
 
   async function save() {
+    if (saving || !dirty) return;
     setSaving(true);
-    const out = await api<{ ok: boolean }>(
-      `/api/projects/${projectId}/containers`,
-      jsonInit("PUT", { containerNames: [...checked] }),
-    );
+    const names = [...checked];
+    const out = await apiFetch<{ ok: boolean }>(`/api/projects/${projectId}/containers`, {
+      method: "PUT",
+      json: { containerNames: names },
+    });
     setSaving(false);
     if (out.ok) {
-      toast.success("Containers updated");
+      setBaseline(new Set(names));
+      toast.success(`Updated containers in ${projectName}`);
       onSaved();
     } else {
-      toast.error(out.error);
+      toastFailure(out, `Couldn't update containers in ${projectName}.`);
     }
   }
 
@@ -281,7 +298,7 @@ export function FolderContainers({
           <InputGroupInput
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Filter containers..."
+            placeholder="Filter containers…"
             aria-label="Filter containers"
             autoComplete="off"
           />
@@ -369,8 +386,9 @@ export function FolderContainers({
         </div>
       </CardContent>
       <CardFooter className="justify-between gap-3">
-        <span className="text-xs text-muted-foreground tabular-nums">
-          {checked.size} selected
+        <span className="flex items-center gap-3 text-xs text-muted-foreground">
+          <span className="tabular-nums">{checked.size} selected</span>
+          {dirty ? <span>Unsaved changes</span> : null}
         </span>
         <Button
           className="h-8 max-md:h-11"

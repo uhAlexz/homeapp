@@ -5,6 +5,7 @@ import { Wallpaper } from "@/components/wallpaper";
 import { CommandMenuProvider } from "@/components/command-menu";
 import { Dock } from "@/components/dock/dock";
 import { AccountMenu } from "@/components/home/account-menu";
+import { SkipLink } from "@/components/shell/skip-link";
 
 export const dynamic = "force-dynamic";
 
@@ -18,6 +19,7 @@ export default async function DesktopLayout({ children }: { children: ReactNode 
 
   return (
     <div className="relative flex min-h-dvh flex-1 flex-col text-white">
+      <SkipLink />
       <Wallpaper value={settings.loginBackground} />
       <CommandMenuProvider>
         <AccountMenu username={user.username} />

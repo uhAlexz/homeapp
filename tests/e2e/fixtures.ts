@@ -9,9 +9,9 @@
 //   every page in the test's context(s) and fails the test at teardown if any
 //   were seen. Nothing is ignored globally; a test may explicitly allow a
 //   specific, expected message via `consoleGuard.allow(pattern, reason)`.
-// - Service workers are blocked by default (`serviceWorkers: 'block'`):
-//   src/components/sw-register.tsx reloads the page once a freshly installed
-//   worker activates, which would race with in-flight test interactions.
+// - Service workers are blocked by default (`serviceWorkers: 'block'`): keeps
+//   every test on network responses (no cached shell) and avoids the "new
+//   version" toast from src/components/sw-register.tsx covering the UI.
 //   pwa.spec.ts opts back in with `test.use({ serviceWorkers: 'allow' })`.
 import { existsSync } from "node:fs";
 import {

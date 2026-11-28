@@ -1,6 +1,8 @@
 "use client";
 
 import type { CleanupHistoryEntry } from "@/app/api/debloat/service";
+import { Loader, Restart } from "@/components/icons";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
@@ -18,9 +20,14 @@ import { formatWhen, plural } from "./copy";
 export function CleanupHistory({
   entries,
   error,
+  onRetry,
+  retrying = false,
 }: {
   entries: CleanupHistoryEntry[] | null;
   error: string | null;
+  /** Reloads only the history (the scan is unaffected). */
+  onRetry?: () => void;
+  retrying?: boolean;
 }) {
   return (
     <Card
@@ -34,8 +41,24 @@ export function CleanupHistory({
         <CardDescription>The last 20 cleanups on this server.</CardDescription>
       </CardHeader>
       {error ? (
-        <CardContent className="py-4">
+        <CardContent className="flex flex-col items-start gap-3 py-4 sm:flex-row sm:items-center sm:justify-between">
           <p className="text-sm text-muted-foreground">Couldn&apos;t load cleanup history. {error}</p>
+          {onRetry ? (
+            <Button
+              variant="outline"
+              className="h-11 shrink-0 md:h-8"
+              onClick={onRetry}
+              disabled={retrying}
+              data-testid="debloat-history-retry"
+            >
+              {retrying ? (
+                <Loader aria-hidden className="size-4 animate-spin" />
+              ) : (
+                <Restart aria-hidden className="size-4" />
+              )}
+              Try again
+            </Button>
+          ) : null}
         </CardContent>
       ) : entries === null ? (
         <CardContent className="space-y-2 py-4" aria-hidden>

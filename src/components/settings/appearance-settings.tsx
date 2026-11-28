@@ -8,17 +8,20 @@ import { Logo } from "@/components/logo";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { apiFetch, useBeforeUnload } from "@/lib/api-client";
 import { ACCENT_PRESETS } from "@/lib/constants";
 import { cn } from "@/lib/utils";
 import { WALLPAPER_PRESETS, parseWallpaper } from "@/lib/wallpapers";
-import { Field, SettingsSection } from "./settings-section";
+import { CharCount, Field, SettingsSection } from "./settings-section";
 import {
   IMAGE_ACCEPT,
   TOUCH,
   checkImageFile,
+  removeUpload,
   uploadFile,
   useHydrated,
   usePatchSettings,
+  type SettingsSnapshot,
 } from "./use-settings";
 import { WallpaperPreview, WallpaperSwatch } from "./wallpaper-swatch";
 
@@ -30,6 +33,7 @@ export interface AppearanceSettingsData {
 }
 
 const LOGIN_MESSAGE_MAX = 200;
+const HEX_RE = /^#[0-9a-fA-F]{6}$/;
 
 function SaveButton({
   label,
@@ -58,13 +62,21 @@ export function AppearanceSettings({ settings }: { settings: AppearanceSettingsD
   );
 }
 
+/** Same value for "preset:graphite" and legacy/unprefixed spellings of it. */
+function wallpaperKey(value: string): string {
+  const wp = parseWallpaper(value);
+  return wp.type === "preset" ? `preset:${wp.preset}` : `file:${wp.file}`;
+}
+
 function WallpaperSection({ loginBackground }: { loginBackground: string }) {
   const router = useRouter();
   const hydrated = useHydrated();
-  const patchSettings = usePatchSettings();
+  const [baseline, setBaseline] = useState(loginBackground);
   const [value, setValue] = useState(loginBackground);
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [removing, setRemoving] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const current = parseWallpaper(value);
   // The stored upload (if any) stays selectable until a preset is saved over it.
@@ -73,45 +85,78 @@ function WallpaperSection({ loginBackground }: { loginBackground: string }) {
     return initial.type === "upload" ? initial : null;
   });
 
+  const dirty = wallpaperKey(value) !== wallpaperKey(baseline);
+  useBeforeUnload(dirty);
+
+  function applySaved(settings: Pick<SettingsSnapshot, "loginBackground">) {
+    const stored = settings.loginBackground;
+    const parsed = parseWallpaper(stored);
+    setBaseline(stored);
+    setValue(stored);
+    setUpload(parsed.type === "upload" ? parsed : null);
+  }
+
   async function save() {
-    if (current.type !== "preset") return;
+    if (current.type !== "preset" || !dirty) return;
     setSaving(true);
     try {
-      await patchSettings({ loginBackgroundPreset: current.preset });
+      // This route also deletes a replaced upload from disk (PATCH /api/settings would orphan it).
+      const res = await apiFetch<{ ok: true; settings: SettingsSnapshot }>("/api/settings/login-background", {
+        method: "POST",
+        json: { preset: current.preset },
+      });
+      if (!res.ok) {
+        if (res.status !== 401) toast.error(res.error || "Settings didn't save. Try again.");
+        return;
+      }
+      applySaved(res.data.settings);
+      toast.success("Settings saved");
+      router.refresh();
     } finally {
       setSaving(false);
     }
+  }
+
+  function resetFileInput() {
+    if (inputRef.current) inputRef.current.value = "";
   }
 
   async function handleFile(file: File | undefined) {
     if (!file) return;
     const invalid = checkImageFile(file);
     if (invalid) {
-      toast.error(invalid);
-      if (inputRef.current) inputRef.current.value = "";
+      setUploadError(invalid);
+      resetFileInput();
       return;
     }
+    setUploadError(null);
     setUploading(true);
     try {
-      const err = await uploadFile("/api/settings/login-background", file);
-      if (err) {
-        toast.error(err);
+      const res = await uploadFile("/api/settings/login-background", file);
+      if (!res.ok) {
+        setUploadError(res.error);
         return;
       }
-      // Read back the stored "file:<name>" so the thumbnail shows the new image.
-      const res = await fetch("/api/settings", { cache: "no-store" }).catch(() => null);
-      const data = res?.ok ? ((await res.json().catch(() => null)) as { settings?: { loginBackground?: string } } | null) : null;
-      const stored = data?.settings?.loginBackground;
-      if (stored) {
-        const parsed = parseWallpaper(stored);
-        setValue(stored);
-        if (parsed.type === "upload") setUpload(parsed);
-      }
+      if (res.settings) applySaved(res.settings);
       toast.success("Wallpaper updated");
       router.refresh();
     } finally {
       setUploading(false);
-      if (inputRef.current) inputRef.current.value = "";
+      resetFileInput();
+    }
+  }
+
+  async function removeImage() {
+    setRemoving(true);
+    setUploadError(null);
+    try {
+      const saved = await removeUpload("/api/settings/login-background");
+      if (!saved) return;
+      applySaved(saved);
+      toast.success("Wallpaper removed");
+      router.refresh();
+    } finally {
+      setRemoving(false);
     }
   }
 
@@ -120,9 +165,14 @@ function WallpaperSection({ loginBackground }: { loginBackground: string }) {
       title="Wallpaper"
       description="Shown behind Home and the login screen."
       onSubmit={() => void save()}
-      hint="Uploads (PNG, JPEG or WebP up to 1 MB) apply right away."
+      hint="Upload a PNG, JPEG or WebP up to 1 MB."
+      dirty={dirty}
       action={
-        <SaveButton label="Save wallpaper" saving={saving} disabled={!hydrated || current.type !== "preset"} />
+        current.type === "upload" ? (
+          <p className="text-xs text-muted-foreground sm:text-sm">Uploads apply right away</p>
+        ) : (
+          <SaveButton label="Save wallpaper" saving={saving} disabled={!hydrated || !dirty} />
+        )
       }
     >
       <div role="group" aria-label="Wallpaper" className="grid grid-cols-2 gap-x-3 gap-y-4 sm:grid-cols-3">
@@ -148,7 +198,9 @@ function WallpaperSection({ loginBackground }: { loginBackground: string }) {
         ) : null}
         <button
           type="button"
-          disabled={uploading}
+          disabled={uploading || removing}
+          aria-busy={uploading || undefined}
+          aria-describedby={uploadError ? "wallpaper-upload-error" : undefined}
           onClick={() => inputRef.current?.click()}
           className="group/up flex min-w-0 flex-col gap-1.5 text-left outline-none disabled:opacity-50"
         >
@@ -173,6 +225,24 @@ function WallpaperSection({ loginBackground }: { loginBackground: string }) {
           onChange={(e) => void handleFile(e.target.files?.[0])}
         />
       </div>
+      {uploadError ? (
+        <p id="wallpaper-upload-error" className="text-sm text-destructive" role="alert">
+          {uploadError}
+        </p>
+      ) : null}
+      {upload ? (
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className={cn(TOUCH, "-ml-2 px-2 text-muted-foreground hover:text-foreground")}
+          disabled={removing || uploading}
+          onClick={() => void removeImage()}
+        >
+          {removing ? <Loader aria-hidden className="size-4 animate-spin" /> : null}
+          {removing ? "Removing…" : "Remove uploaded image"}
+        </Button>
+      ) : null}
     </SettingsSection>
   );
 }
@@ -180,21 +250,29 @@ function WallpaperSection({ loginBackground }: { loginBackground: string }) {
 function AccentSection({ accent: initialAccent, logoPreset }: { accent: string; logoPreset: string | null }) {
   const hydrated = useHydrated();
   const patchSettings = usePatchSettings();
+  const [baseline, setBaseline] = useState(initialAccent.toUpperCase());
   const [accent, setAccent] = useState(initialAccent.toUpperCase());
+  // The accent to fall back to when the custom hex field is emptied.
+  const [fallbackAccent, setFallbackAccent] = useState(initialAccent.toUpperCase());
   const [customHex, setCustomHex] = useState(() =>
     ACCENT_PRESETS.some((p) => p.value === initialAccent.toUpperCase()) ? "" : initialAccent.replace("#", ""),
   );
   const [saving, setSaving] = useState(false);
-  const valid = /^#[0-9a-fA-F]{6}$/.test(accent);
+  const hexInvalid = customHex.length > 0 && customHex.length < 6;
+  const valid = HEX_RE.test(accent) && !hexInvalid;
+  const dirty = valid && accent !== baseline;
+  useBeforeUnload(dirty);
 
   async function save() {
-    if (!valid) {
-      toast.error("Accent must be a hex color like #FAFAFA");
-      return;
-    }
+    if (!valid || !dirty) return;
     setSaving(true);
     try {
-      await patchSettings({ accent });
+      const saved = await patchSettings({ accent });
+      if (saved) {
+        const next = saved.accent.toUpperCase();
+        setBaseline(next);
+        setAccent(next);
+      }
     } finally {
       setSaving(false);
     }
@@ -206,14 +284,15 @@ function AccentSection({ accent: initialAccent, logoPreset }: { accent: string; 
       description="Used for your logo tile and app icon."
       onSubmit={() => void save()}
       hint="Buttons and the rest of the interface stay black and white."
-      action={<SaveButton label="Save accent" saving={saving} disabled={!hydrated} />}
+      dirty={dirty}
+      action={<SaveButton label="Save accent" saving={saving} disabled={!hydrated || !dirty} />}
     >
       <div className="flex flex-wrap items-center gap-4">
         {/* Always the preset tile: an uploaded logo image doesn't show the accent. */}
-        <Logo logoType="preset" logoPreset={logoPreset} accent={valid ? accent : initialAccent} size="md" />
+        <Logo logoType="preset" logoPreset={logoPreset} accent={valid ? accent : baseline} size="md" />
         <div role="group" aria-label="Accent" className="flex flex-wrap items-center gap-2.5">
           {ACCENT_PRESETS.map((p) => {
-            const selected = accent === p.value;
+            const selected = !hexInvalid && accent === p.value;
             return (
               <button
                 key={p.value}
@@ -223,6 +302,7 @@ function AccentSection({ accent: initialAccent, logoPreset }: { accent: string; 
                 aria-pressed={selected}
                 onClick={() => {
                   setAccent(p.value);
+                  setFallbackAccent(p.value);
                   setCustomHex("");
                 }}
                 className={cn(
@@ -243,17 +323,25 @@ function AccentSection({ accent: initialAccent, logoPreset }: { accent: string; 
             onChange={(e) => {
               const v = e.target.value.replace(/[^0-9a-fA-F]/g, "").slice(0, 6);
               setCustomHex(v);
-              setAccent(v ? `#${v}`.toUpperCase() : ACCENT_PRESETS[0].value);
+              // Only a complete hex changes the accent; an emptied field keeps the previous one.
+              if (v.length === 6) setAccent(`#${v}`.toUpperCase());
+              else if (v.length === 0) setAccent(fallbackAccent);
             }}
-            placeholder="Custom"
+            placeholder="Custom…"
             spellCheck={false}
             autoComplete="off"
             className="h-10 w-28 pl-6 font-mono text-xs md:h-8"
             aria-label="Custom accent color"
-            aria-invalid={customHex.length > 0 && customHex.length < 6 ? true : undefined}
+            aria-invalid={hexInvalid ? true : undefined}
+            aria-describedby={hexInvalid ? "accent-hex-error" : undefined}
           />
         </div>
       </div>
+      {hexInvalid ? (
+        <p id="accent-hex-error" className="text-sm text-destructive">
+          Enter all 6 hex digits, like FAFAFA.
+        </p>
+      ) : null}
     </SettingsSection>
   );
 }
@@ -261,13 +349,21 @@ function AccentSection({ accent: initialAccent, logoPreset }: { accent: string; 
 function LoginMessageSection({ loginMessage: initial }: { loginMessage: string }) {
   const hydrated = useHydrated();
   const patchSettings = usePatchSettings();
+  const [baseline, setBaseline] = useState(initial);
   const [loginMessage, setLoginMessage] = useState(initial);
   const [saving, setSaving] = useState(false);
+  const dirty = loginMessage.trim() !== baseline;
+  useBeforeUnload(dirty);
 
   async function save() {
+    if (!dirty) return;
     setSaving(true);
     try {
-      await patchSettings({ loginMessage: loginMessage.trim() });
+      const saved = await patchSettings({ loginMessage: loginMessage.trim() });
+      if (saved) {
+        setBaseline(saved.loginMessage);
+        setLoginMessage(saved.loginMessage);
+      }
     } finally {
       setSaving(false);
     }
@@ -278,21 +374,26 @@ function LoginMessageSection({ loginMessage: initial }: { loginMessage: string }
       title="Login message"
       description="An optional note shown above the sign-in form."
       onSubmit={() => void save()}
-      hint={
-        <span className="tabular-nums">
-          {loginMessage.length} / {LOGIN_MESSAGE_MAX}
-        </span>
-      }
-      action={<SaveButton label="Save login message" saving={saving} disabled={!hydrated} />}
+      hint="Leave it empty to show no message."
+      dirty={dirty}
+      action={<SaveButton label="Save login message" saving={saving} disabled={!hydrated || !dirty} />}
     >
-      <Field label="Login message" htmlFor="set-login-message" labelClassName="sr-only" className="space-y-0">
+      <Field
+        label="Login message"
+        htmlFor="set-login-message"
+        labelClassName="sr-only"
+        className="space-y-2"
+        hint={<CharCount value={loginMessage} max={LOGIN_MESSAGE_MAX} />}
+        hintId="set-login-message-count"
+      >
         <Textarea
           id="set-login-message"
           value={loginMessage}
           maxLength={LOGIN_MESSAGE_MAX}
           rows={3}
+          aria-describedby="set-login-message-count"
           onChange={(e) => setLoginMessage(e.target.value)}
-          placeholder="For example: Ask Alex for an account."
+          placeholder="For example: Ask Alex for an account…"
         />
       </Field>
     </SettingsSection>

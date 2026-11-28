@@ -30,28 +30,24 @@ import { formatBytes } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { CategorySection } from "./category-section";
 import { CleanupHistory } from "./cleanup-history";
-import { CATEGORY_META, countLabel, exactBytes, formatWhen, plural, scannedLabel } from "./copy";
+import { apiFetch, useBeforeUnload, type ApiResult } from "@/lib/api-client";
+import {
+  CATEGORY_META,
+  FAILED_ITEMS_HINT,
+  countLabel,
+  exactBytes,
+  formatWhen,
+  plural,
+  scannedAgoLabel,
+  scannedLabel,
+} from "./copy";
 
 type Selection = Record<DebloatCategory, ReadonlySet<string>>;
-type Outcome<T> = { ok: true; data: T } | { ok: false; status: number; error: string };
+type Outcome<T> = ApiResult<T>;
 type ConfirmLine = { category: DebloatCategory; label: string; bytes: number };
 
-async function request<T>(url: string, init?: RequestInit): Promise<Outcome<T>> {
-  try {
-    const res = await fetch(url, { cache: "no-store", ...init });
-    const data: unknown = await res.json().catch(() => null);
-    if (!res.ok) {
-      const error =
-        data && typeof data === "object" && "error" in data && typeof data.error === "string"
-          ? data.error
-          : `Request failed (${res.status}).`;
-      return { ok: false, status: res.status, error };
-    }
-    return { ok: true, data: data as T };
-  } catch {
-    return { ok: false, status: 0, error: "Couldn't reach Home. Check your connection and try again." };
-  }
-}
+/** Error toasts that carry a failure reason stay long enough to read. */
+const ERROR_TOAST_MS = 10_000;
 
 function defaultSelection(plan: DebloatPlan): Selection {
   const out = {} as Record<DebloatCategory, ReadonlySet<string>>;
@@ -115,6 +111,7 @@ export function DebloatView({ demoMode }: { demoMode: boolean }) {
   const [lastResult, setLastResult] = useState<CleanupResult | null>(null);
   const [history, setHistory] = useState<CleanupHistoryEntry[] | null>(null);
   const [historyError, setHistoryError] = useState<string | null>(null);
+  const [historyLoading, setHistoryLoading] = useState(false);
   // Set whenever a plan arrives (before any "Scanned …" label renders) and every 30s.
   const [now, setNow] = useState(0);
 
@@ -126,6 +123,8 @@ export function DebloatView({ demoMode }: { demoMode: boolean }) {
 
   const finishScan = useCallback(
     (outcome: Outcome<DebloatPlan>) => {
+      // 401: apiFetch is already redirecting to /login; keep the loading state until it does.
+      if (!outcome.ok && outcome.status === 401) return;
       setScanning(false);
       if (outcome.ok) {
         setScanError(null);
@@ -138,22 +137,31 @@ export function DebloatView({ demoMode }: { demoMode: boolean }) {
   );
 
   const finishHistory = useCallback((outcome: Outcome<HistoryResponse>) => {
+    setHistoryLoading(false);
     if (outcome.ok) {
       setHistory(outcome.data.entries);
       setHistoryError(null);
-    } else {
+    } else if (outcome.status !== 401) {
       setHistoryError(outcome.error);
     }
   }, []);
 
   useEffect(() => {
     let active = true;
-    void request<DebloatPlan>("/api/debloat/scan").then((o) => active && finishScan(o));
-    void request<HistoryResponse>("/api/debloat/history").then((o) => active && finishHistory(o));
+    void apiFetch<DebloatPlan>("/api/debloat/scan").then((o) => active && finishScan(o));
+    void apiFetch<HistoryResponse>("/api/debloat/history").then((o) => active && finishHistory(o));
     return () => {
       active = false;
     };
   }, [finishScan, finishHistory]);
+
+  const reloadHistory = useCallback(() => {
+    setHistoryLoading(true);
+    void apiFetch<HistoryResponse>("/api/debloat/history").then(finishHistory);
+  }, [finishHistory]);
+
+  // Closing or reloading the tab mid-cleanup would hide the result; ask first.
+  useBeforeUnload(cleaning);
 
   // Keeps "Scanned just now" honest without re-scanning.
   useEffect(() => {
@@ -164,7 +172,7 @@ export function DebloatView({ demoMode }: { demoMode: boolean }) {
   const rescan = useCallback(() => {
     setScanning(true);
     setScanError(null);
-    void request<DebloatPlan>("/api/debloat/scan").then(finishScan);
+    void apiFetch<DebloatPlan>("/api/debloat/scan").then(finishScan);
   }, [finishScan]);
 
   const selectedItems = useMemo<DebloatItem[]>(() => {
@@ -213,18 +221,19 @@ export function DebloatView({ demoMode }: { demoMode: boolean }) {
     cleaningRef.current = true;
     setCleaning(true);
     setCleaningVia(via);
-    const outcome = await request<CleanupResponse>("/api/debloat/cleanup", {
+    const outcome = await apiFetch<CleanupResponse>("/api/debloat/cleanup", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ confirm: true, selection: body }),
+      json: { confirm: true, selection: body },
     });
+    // 401: apiFetch is redirecting to /login with its own toast.
+    if (!outcome.ok && outcome.status === 401) return;
     cleaningRef.current = false;
     setCleaning(false);
     setCleaningVia(null);
     setConfirmOpen(false);
 
     if (!outcome.ok) {
-      toast.error(outcome.error);
+      toast.error("Couldn't clean up", { description: outcome.error, duration: ERROR_TOAST_MS });
       if (outcome.status === 409) rescan();
       return;
     }
@@ -236,13 +245,17 @@ export function DebloatView({ demoMode }: { demoMode: boolean }) {
     if (result.failed === 0) {
       toast.success(`Cleaned up ${formatBytes(result.reclaimedBytes)}`);
     } else if (removed === 0) {
-      toast.error(`Nothing was cleaned up. ${plural(result.failed, "item", "items")} failed.`);
+      toast.error(`Nothing was cleaned up. ${plural(result.failed, "item", "items")} failed.`, {
+        description: "See the result below for what went wrong.",
+        duration: ERROR_TOAST_MS,
+      });
     } else {
       toast.warning(
         `Cleaned up ${formatBytes(result.reclaimedBytes)}, ${plural(result.failed, "item", "items")} failed`,
+        { description: "See the result below for what went wrong.", duration: ERROR_TOAST_MS },
       );
     }
-    void request<HistoryResponse>("/api/debloat/history").then(finishHistory);
+    reloadHistory();
   }
 
   const busy = scanning || cleaning;
@@ -255,14 +268,21 @@ export function DebloatView({ demoMode }: { demoMode: boolean }) {
         title="Debloat"
         description="Find what's taking up space and clear it safely."
         actions={
-          <Button variant="outline" className={TOUCH} onClick={rescan} disabled={busy}>
-            {scanning ? (
-              <Loader aria-hidden className="size-4 animate-spin" />
-            ) : (
-              <Restart aria-hidden className="size-4" />
-            )}
-            Scan again
-          </Button>
+          <>
+            {plan && now > 0 && !scanError ? (
+              <span className="text-xs text-muted-foreground" data-testid="debloat-scanned-ago">
+                {scanning ? "Scanning…" : scannedAgoLabel(plan.scannedAt, now)}
+              </span>
+            ) : null}
+            <Button variant="outline" className={TOUCH} onClick={rescan} disabled={busy}>
+              {scanning ? (
+                <Loader aria-hidden className="size-4 animate-spin" />
+              ) : (
+                <Restart aria-hidden className="size-4" />
+              )}
+              Scan again
+            </Button>
+          </>
         }
       />
       <PageBody className="max-w-6xl space-y-4">
@@ -292,6 +312,11 @@ export function DebloatView({ demoMode }: { demoMode: boolean }) {
           </Card>
         ) : !plan || !selection ? (
           <LoadingState />
+        ) : plan.totalBytes === 0 ? (
+          <>
+            {lastResult ? <ResultPanel result={lastResult} onDismiss={() => setLastResult(null)} /> : null}
+            <TidyState plan={plan} scanning={scanning} onRescan={rescan} disabled={busy} />
+          </>
         ) : (
           <>
             <div className="grid gap-3 sm:grid-cols-3">
@@ -299,11 +324,7 @@ export function DebloatView({ demoMode }: { demoMode: boolean }) {
                 label="Reclaimable"
                 hint={
                   <span aria-live="polite">
-                    {scanning
-                      ? "Scanning…"
-                      : plan.totalBytes === 0
-                        ? "Nothing to clean up right now"
-                        : scannedLabel(plan.scannedAt, now)}
+                    {scanning ? "Scanning…" : scannedLabel(plan.scannedAt, now)}
                   </span>
                 }
               >
@@ -382,11 +403,29 @@ export function DebloatView({ demoMode }: { demoMode: boolean }) {
           </>
         )}
 
-        <CleanupHistory entries={history} error={historyError} />
+        <CleanupHistory
+          entries={history}
+          error={historyError}
+          onRetry={reloadHistory}
+          retrying={historyLoading}
+        />
       </PageBody>
 
-      <AlertDialog open={confirmOpen} onOpenChange={(value) => !cleaning && setConfirmOpen(value)}>
-        <AlertDialogContent className="data-[size=default]:max-w-[calc(100%-2rem)] data-[size=default]:sm:max-w-md">
+      {/* Modal while cleaning: Escape, Cancel and outside clicks are ignored, so in-app navigation is
+          blocked until the request settles; useBeforeUnload covers closing/reloading the tab. */}
+      <AlertDialog
+        open={confirmOpen}
+        onOpenChange={(value) => {
+          if (!cleaningRef.current && !cleaning) setConfirmOpen(value);
+        }}
+      >
+        <AlertDialogContent
+          className="data-[size=default]:max-w-[calc(100%-2rem)] data-[size=default]:sm:max-w-md"
+          onEscapeKeyDown={(event) => {
+            if (cleaningRef.current) event.preventDefault();
+          }}
+          aria-busy={cleaning || undefined}
+        >
           <AlertDialogHeader>
             <AlertDialogTitle className="tabular-nums">Clean up {confirm.bytes}?</AlertDialogTitle>
             <AlertDialogDescription>
@@ -483,8 +522,50 @@ function ResultPanel({ result, onDismiss }: { result: CleanupResult; onDismiss: 
               </li>
             ))}
           </ul>
+          <p className="mt-2 text-xs text-muted-foreground">{FAILED_ITEMS_HINT}</p>
         </CardContent>
       ) : null}
+    </Card>
+  );
+}
+
+/** Shown instead of the categories when the scan found nothing to reclaim. */
+function TidyState({
+  plan,
+  scanning,
+  disabled,
+  onRescan,
+}: {
+  plan: DebloatPlan;
+  scanning: boolean;
+  disabled: boolean;
+  onRescan: () => void;
+}) {
+  return (
+    <Card data-testid="debloat-tidy" className="items-center px-6 py-10 text-center">
+      <span className="flex size-10 items-center justify-center rounded-full border border-border text-status-running">
+        <Check aria-hidden className="size-5" />
+      </span>
+      <div className="space-y-1">
+        <p className="text-base font-medium text-foreground">Nothing to clean up</p>
+        <p className="text-sm text-muted-foreground">
+          Your Docker host is tidy. Nothing can be reclaimed right now.
+        </p>
+        <p className="text-xs text-muted-foreground tabular-nums">
+          <span data-testid="debloat-total" title={exactBytes(plan.totalBytes)}>
+            {formatBytes(plan.totalBytes)}
+          </span>{" "}
+          reclaimable
+        </p>
+      </div>
+      <Button variant="outline" className={TOUCH} onClick={onRescan} disabled={disabled}>
+        {scanning ? (
+          <Loader aria-hidden className="size-4 animate-spin" />
+        ) : (
+          <Restart aria-hidden className="size-4" />
+        )}
+        Scan again
+      </Button>
     </Card>
   );
 }

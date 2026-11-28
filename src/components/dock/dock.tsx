@@ -155,7 +155,7 @@ export function Dock({
       )}
     >
       <nav
-        aria-label="Main"
+        aria-label="Dock"
         data-testid="dock"
         onMouseMove={magnify ? (event) => mouseX.set(event.clientX) : undefined}
         onMouseLeave={magnify ? () => mouseX.set(Number.POSITIVE_INFINITY) : undefined}

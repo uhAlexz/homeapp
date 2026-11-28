@@ -15,7 +15,7 @@ import { useSignOut } from "@/components/shell/use-sign-out";
 
 /** Small glass avatar button pinned top-right on Home (Umbrel keeps chrome minimal). */
 export function AccountMenu({ username }: { username: string }) {
-  const signOut = useSignOut();
+  const { signOut, pending: signingOut } = useSignOut();
 
   return (
     <div
@@ -48,9 +48,17 @@ export function AccountMenu({ username }: { username: string }) {
               Settings
             </Link>
           </DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => void signOut()}>
+          <DropdownMenuItem
+            onSelect={(event) => {
+              // Keep the menu open so the pending state stays visible.
+              event.preventDefault();
+              void signOut();
+            }}
+            disabled={signingOut}
+            aria-busy={signingOut || undefined}
+          >
             <Logout size={16} aria-hidden />
-            Sign out
+            {signingOut ? "Signing out…" : "Sign out"}
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>

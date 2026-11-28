@@ -25,8 +25,90 @@ export const ACTION_DONE: Record<GroupAction, string> = {
   restart: "Restarted",
 };
 
+/** Lower-case verb for error copy ("Couldn't start immich"). */
+export const ACTION_VERB: Record<GroupAction, string> = {
+  start: "start",
+  stop: "stop",
+  restart: "restart",
+};
+
 /** The actions API accepts at most this many ids per request. */
 export const ACTION_BATCH = 100;
+
+/** Per-container outcome from POST /api/containers/actions (see ContainerActionResult). */
+export interface ActionOutcome {
+  id: string;
+  ok: boolean;
+  error?: string;
+}
+
+export interface ActionSummary {
+  kind: "success" | "partial" | "error";
+  title: string;
+  /** Failure reasons, one per failed container (shown as the toast description). */
+  description?: string;
+}
+
+const MAX_NAMED_FAILURES = 3;
+
+/**
+ * Toast copy for a finished group action.
+ * - all ok → "Started immich"
+ * - some failed → "Started 3 of 4 in immich." + "immich-machine-learning failed: <error>"
+ * - all failed → "Couldn't start immich" + reasons
+ * `results` holds one outcome per id that was attempted; ids never attempted (a batch
+ * request failed) are reported as failed with `requestError`.
+ */
+export function actionSummary(
+  group: Pick<ProjectGroup, "name" | "containers">,
+  action: GroupAction,
+  ids: string[],
+  results: ActionOutcome[],
+  requestError: string | null,
+): ActionSummary {
+  const names = new Map<string, string>();
+  for (const c of group.containers) {
+    names.set(c.id, c.name);
+    names.set(c.name, c.name);
+  }
+  const outcomes: ActionOutcome[] = [...results];
+  const seen = new Set(results.map((r) => r.id));
+  if (requestError) {
+    for (const id of ids) {
+      if (!seen.has(id) && !seen.has(names.get(id) ?? "")) {
+        outcomes.push({ id, ok: false, error: requestError });
+      }
+    }
+  }
+  const total = Math.max(ids.length, outcomes.length);
+  const failed = outcomes.filter((r) => !r.ok);
+  const okCount = total - failed.length;
+
+  if (failed.length === 0) return { kind: "success", title: `${ACTION_DONE[action]} ${group.name}` };
+
+  // Same reason for everything (typically "Couldn't reach Home…"): say it once.
+  const reasons = new Set(failed.map((f) => f.error ?? "Docker request failed"));
+  let description: string;
+  if (okCount === 0 && reasons.size === 1) {
+    description = [...reasons][0];
+  } else {
+    const lines = failed.slice(0, MAX_NAMED_FAILURES).map((f) => {
+      const name = names.get(f.id) ?? f.id.slice(0, 12);
+      return `${name} failed: ${f.error ?? "Docker request failed"}`;
+    });
+    if (failed.length > MAX_NAMED_FAILURES) lines.push(`${failed.length - MAX_NAMED_FAILURES} more failed.`);
+    description = lines.join("\n");
+  }
+
+  if (okCount === 0) {
+    return { kind: "error", title: `Couldn't ${ACTION_VERB[action]} ${group.name}`, description };
+  }
+  return {
+    kind: "partial",
+    title: `${ACTION_DONE[action]} ${okCount} of ${total} in ${group.name}.`,
+    description,
+  };
+}
 
 const STOPPED_STATES: ReadonlySet<ContainerState> = new Set(["exited", "created", "dead"]);
 

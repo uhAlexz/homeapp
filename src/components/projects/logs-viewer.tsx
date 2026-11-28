@@ -1,8 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Search } from "@/components/icons";
+import { toast } from "sonner";
+import { Copy, Download, Search, Warning } from "@/components/icons";
 import { StatusDot } from "@/components/status-dot";
+import { Button } from "@/components/ui/button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import {
   InputGroup,
   InputGroupAddon,
@@ -20,7 +23,7 @@ import { Switch } from "@/components/ui/switch";
 import type { ContainerSummary, LogLine } from "@/lib/docker/types";
 import { cn } from "@/lib/utils";
 import { Spinner } from "./parts";
-import { OFFLINE_MESSAGE, containerStatus } from "./shared";
+import { apiFetch, containerStatus, copyText } from "./shared";
 
 const POLL_MS = 3_000;
 const NEAR_BOTTOM_PX = 48;
@@ -91,7 +94,7 @@ export function LogsPanel({
           <InputGroupInput
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search logs..."
+            placeholder="Search logs…"
             aria-label="Search logs"
             autoComplete="off"
             spellCheck={false}
@@ -107,6 +110,7 @@ export function LogsPanel({
           <LogsViewer
             key={`${container.id}:${tail}`}
             containerId={container.id}
+            containerName={container.name}
             tail={tail}
             follow={follow}
             query={query}
@@ -154,13 +158,61 @@ function Terminal({ children, footer }: { children: ReactNode; footer?: ReactNod
   );
 }
 
+function lineText(line: LogLine): string {
+  return line.ts ? `${line.ts} ${line.text}` : line.text;
+}
+
+function downloadText(filename: string, text: string): void {
+  const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.style.display = "none";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1_000);
+}
+
+function FooterButton({
+  label,
+  onClick,
+  children,
+}: {
+  label: string;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-xs"
+          aria-label={label}
+          className="text-neutral-500 hover:bg-white/10 hover:text-neutral-200 max-md:size-9"
+          onClick={onClick}
+        >
+          {children}
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
+  );
+}
+
 export function LogsViewer({
   containerId,
+  containerName,
   tail,
   follow,
   query = "",
 }: {
   containerId: string;
+  /** Used for the download filename (`<name>.log`). */
+  containerName?: string;
   tail: number;
   follow: boolean;
   /** Client-side line filter (case-insensitive). */
@@ -168,6 +220,7 @@ export function LogsViewer({
 }) {
   const [lines, setLines] = useState<LogLine[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [retrying, setRetrying] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const stickRef = useRef(true);
 
@@ -177,26 +230,22 @@ export function LogsViewer({
   }, []);
 
   const load = useCallback(async () => {
-    try {
-      const res = await fetch(
-        `/api/containers/${encodeURIComponent(containerId)}/logs?tail=${tail}`,
-        { cache: "no-store" },
-      );
-      const data: unknown = await res.json().catch(() => null);
-      if (!res.ok) {
-        const msg =
-          data && typeof data === "object" && "error" in data && typeof data.error === "string"
-            ? data.error
-            : `Request failed (${res.status}).`;
-        setError(msg);
-        return;
-      }
-      setError(null);
-      setLines((data as { lines?: LogLine[] }).lines ?? []);
-    } catch {
-      setError(OFFLINE_MESSAGE);
+    const out = await apiFetch<{ lines?: LogLine[] }>(
+      `/api/containers/${encodeURIComponent(containerId)}/logs?tail=${tail}`,
+    );
+    if (!out.ok) {
+      setError(out.error);
+      return;
     }
+    setError(null);
+    setLines(out.data?.lines ?? []);
   }, [containerId, tail]);
+
+  async function retry() {
+    setRetrying(true);
+    await load();
+    setRetrying(false);
+  }
 
   useEffect(() => {
     // Remounts (key change) reset state; follow only toggles the poll.
@@ -233,11 +282,37 @@ export function LogsViewer({
     stickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM_PX;
   }
 
-  if (error) {
+  async function copyVisible() {
+    const text = visible.map(({ line }) => lineText(line)).join("\n");
+    const n = visible.length;
+    if (await copyText(text)) toast.success(`Copied ${n} ${n === 1 ? "line" : "lines"}`);
+    else toast.error("Couldn't copy the logs. Select the lines and copy them manually.");
+  }
+
+  function downloadVisible() {
+    const base = (containerName || containerId.slice(0, 12)).replace(/[^\w.-]+/g, "_");
+    downloadText(`${base}.log`, `${visible.map(({ line }) => lineText(line)).join("\n")}\n`);
+  }
+
+  // Failed before any lines arrived: nothing to show but the error.
+  if (error && lines === null) {
     return (
       <Terminal>
-        <div role="alert" className="flex flex-1 items-center justify-center p-6 text-center">
+        <div
+          role="alert"
+          className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center"
+        >
           <p className="max-w-sm font-mono text-xs text-red-400">{error}</p>
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-8 gap-1.5 max-md:h-11"
+            disabled={retrying}
+            onClick={() => void retry()}
+          >
+            {retrying ? <Spinner /> : null}
+            Try again
+          </Button>
         </div>
       </Terminal>
     );
@@ -266,12 +341,45 @@ export function LogsViewer({
     <Terminal
       footer={
         <>
-          <span>
+          <span className="min-w-0 truncate">
             {q
               ? `${visible.length} of ${lines.length} lines match`
               : `Last ${lines.length} lines`}
           </span>
-          <span>{follow ? "Following" : "Paused"}</span>
+          <span className="flex shrink-0 items-center gap-2">
+            {error ? (
+              <span role="status" className="inline-flex items-center gap-1 text-red-400" title={error}>
+                <Warning size={12} aria-hidden />
+                Couldn&apos;t refresh
+                <button
+                  type="button"
+                  className="rounded px-1 text-neutral-300 underline underline-offset-2 hover:text-white focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none"
+                  disabled={retrying}
+                  onClick={() => void retry()}
+                >
+                  Try again
+                </button>
+              </span>
+            ) : (
+              <span>{follow ? "Following" : "Paused"}</span>
+            )}
+            {visible.length > 0 ? (
+              <span className="flex items-center">
+                <FooterButton
+                  label={q ? "Copy matching lines" : "Copy logs"}
+                  onClick={() => void copyVisible()}
+                >
+                  <Copy size={12} aria-hidden />
+                </FooterButton>
+                <FooterButton
+                  label={q ? "Download matching lines" : "Download logs"}
+                  onClick={downloadVisible}
+                >
+                  <Download size={12} aria-hidden />
+                </FooterButton>
+              </span>
+            ) : null}
+          </span>
         </>
       }
     >

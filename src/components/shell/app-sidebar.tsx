@@ -116,7 +116,7 @@ export function AppSidebar({
 }) {
   const pathname = usePathname();
   const { isMobile, setOpenMobile } = useSidebar();
-  const signOut = useSignOut();
+  const { signOut, pending: signingOut } = useSignOut();
   const closeMobile = () => {
     if (isMobile) setOpenMobile(false);
   };
@@ -259,9 +259,18 @@ export function AppSidebar({
                   </DropdownMenuItem>
                 </DropdownMenuGroup>
                 <DropdownMenuSeparator />
-                <DropdownMenuItem onSelect={() => void signOut()} data-testid="sign-out">
+                <DropdownMenuItem
+                  onSelect={(event) => {
+                    // Keep the menu open so the pending state stays visible.
+                    event.preventDefault();
+                    void signOut();
+                  }}
+                  disabled={signingOut}
+                  aria-busy={signingOut || undefined}
+                  data-testid="sign-out"
+                >
                   <Logout aria-hidden="true" />
-                  Sign out
+                  {signingOut ? "Signing out…" : "Sign out"}
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>

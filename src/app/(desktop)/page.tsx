@@ -21,7 +21,9 @@ export default async function HomePage() {
 
   return (
     <main
-      className="mx-auto flex w-full max-w-5xl flex-1 flex-col items-center px-4 sm:px-6"
+      id="main-content"
+      tabIndex={-1}
+      className="mx-auto flex w-full max-w-5xl flex-1 flex-col items-center px-4 outline-none sm:px-6"
       style={{
         paddingTop: "calc(env(safe-area-inset-top) + clamp(2.5rem, 7vh, 6.5rem))",
         // Dock height + its bottom offset (or the safe area, whichever is larger) + 24px breathing room.

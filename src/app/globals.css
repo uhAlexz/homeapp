@@ -145,6 +145,19 @@
   }
   html {
     color-scheme: dark;
+    /* No double-tap-to-zoom delay on taps (pinch zoom still works). */
+    touch-action: manipulation;
+  }
+
+  /* Scrolling inside sheets, dialogs and the command palette never chains to the page behind. */
+  [data-slot="sheet-content"],
+  [data-slot="sheet-content"] *,
+  [data-slot="dialog-content"],
+  [data-slot="dialog-content"] *,
+  [data-slot="alert-dialog-content"],
+  [data-slot="alert-dialog-content"] *,
+  [data-slot="command-list"] {
+    overscroll-behavior: contain;
   }
   body {
     @apply bg-background text-foreground font-sans;

@@ -4,7 +4,7 @@ import { useRef } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AppIcon } from "@/components/app-icon";
-import { Info, Logs, Plus, Restart, Start, Stop } from "@/components/icons";
+import { Info, Loader, Logs, Plus, Restart, Start, Stop } from "@/components/icons";
 import { StatusDot } from "@/components/status-dot";
 import {
   ContextMenu,
@@ -85,6 +85,15 @@ export function AppTile({
                 status="partial"
                 className="absolute -right-0.5 -top-0.5 z-10 ring-2 ring-black/60 lg:size-3"
               />
+            )}
+            {pending && (
+              <span
+                aria-hidden="true"
+                data-testid="tile-pending"
+                className="absolute -bottom-1 -right-1 z-10 flex size-6 items-center justify-center rounded-full bg-black/70 text-white ring-2 ring-black/40 backdrop-blur-sm lg:size-7"
+              >
+                <Loader size={14} aria-hidden className="motion-safe:animate-spin" />
+              </span>
             )}
           </span>
           <span className={LABEL} title={group.name}>

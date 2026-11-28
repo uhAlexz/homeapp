@@ -15,9 +15,17 @@ import { writeAudit } from "@/lib/db/audit";
 export const dynamic = "force-dynamic";
 
 const bodySchema = z.object({
-  currentPassword: z.string().min(1),
+  currentPassword: z.string().min(1, "Enter your current password"),
   newPassword: z.string().min(10, "Password must be at least 10 characters"),
 });
+
+/** Which form field a 400 belongs to, so the client can mark it invalid. */
+type PasswordField = "current" | "next" | "confirm";
+
+const FIELD_FOR_PATH: Record<string, PasswordField> = {
+  currentPassword: "current",
+  newPassword: "next",
+};
 
 export async function POST(req: NextRequest) {
   const forbidden = assertSameOrigin(req);
@@ -34,8 +42,10 @@ export async function POST(req: NextRequest) {
   }
   const parsed = bodySchema.safeParse(body);
   if (!parsed.success) {
+    const issue = parsed.error.issues[0];
+    const field = FIELD_FOR_PATH[String(issue?.path[0] ?? "")];
     return NextResponse.json(
-      { error: parsed.error.issues[0]?.message ?? "Invalid request" },
+      { error: issue?.message ?? "Invalid request", ...(field ? { field } : {}) },
       { status: 400 },
     );
   }
@@ -44,7 +54,10 @@ export async function POST(req: NextRequest) {
   const rows = await db.select().from(users).where(eq(users.id, auth.id)).limit(1);
   const user = rows[0];
   if (!user || !verifyPassword(parsed.data.currentPassword, user.passwordHash)) {
-    return NextResponse.json({ error: "Current password is incorrect" }, { status: 400 });
+    return NextResponse.json(
+      { error: "Current password is incorrect", field: "current" satisfies PasswordField },
+      { status: 400 },
+    );
   }
 
   await db

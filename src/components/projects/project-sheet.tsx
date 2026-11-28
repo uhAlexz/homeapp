@@ -36,38 +36,58 @@ import { formatBytes, formatPercent } from "@/lib/format";
 import { ContainersTable, FolderContainers } from "./containers-table";
 import { EnvEditor } from "./env-editor";
 import { LogsPanel } from "./logs-viewer";
-import { CopyButton, EmptyState, Spinner } from "./parts";
+import { ActionTooltip, CopyButton, EmptyState, Spinner } from "./parts";
 import { DeleteProjectDialog, ProjectSettings } from "./project-settings";
 import {
   ACTION_ICON,
   ACTION_LABEL,
   CONTAINER_ACTIONS,
-  actionDisabled,
+  disabledReason,
   kindLabel,
   runContainerAction,
   type ContainerAction,
   type DetailTab,
+  type DirtySource,
 } from "./shared";
 
 export interface ProjectSheetProps {
   group: ProjectGroup | null;
   /** True until the first overview arrives (deep links open the sheet before data exists). */
   loading: boolean;
+  /** First overview failed to load (deep link with no data yet). */
+  loadError?: string | null;
+  retrying?: boolean;
+  onRetry?: () => void;
   allContainers: ContainerSummary[];
   open: boolean;
   tab: DetailTab;
   /** `?container=` (id or name) preselecting the log container. */
   logContainer: string | null;
+  /** Guarded by the parent: may ask to discard unsaved changes first. */
   onTabChange: (tab: DetailTab) => void;
   onLogContainerChange: (id: string) => void;
   /** Switch to the Logs tab for one container. */
   onShowLogs: (containerId: string) => void;
-  onClose: () => void;
+  /** `force` skips the unsaved-changes prompt (e.g. after deleting the project). */
+  onClose: (opts?: { force?: boolean }) => void;
   onChanged: () => void;
+  /** A form in the sheet gained/lost unsaved edits. */
+  onDirtyChange: (source: DirtySource, dirty: boolean) => void;
+  /** "Save as project" request in flight for this group. */
+  savingAuto?: boolean;
   onSaveAuto?: () => void;
 }
 
-export function ProjectSheet({ group, loading, open, onClose, ...rest }: ProjectSheetProps) {
+export function ProjectSheet({
+  group,
+  loading,
+  loadError,
+  retrying = false,
+  onRetry,
+  open,
+  onClose,
+  ...rest
+}: ProjectSheetProps) {
   return (
     <Sheet open={open} onOpenChange={(v) => !v && onClose()}>
       <SheetContent
@@ -98,6 +118,31 @@ export function ProjectSheet({ group, loading, open, onClose, ...rest }: Project
             <Skeleton className="h-8 w-64" />
             <Skeleton className="h-48 w-full rounded-lg" />
           </div>
+        ) : loadError ? (
+          <div className="flex flex-1 flex-col p-5 pr-12">
+            <SheetTitle className="text-base">Couldn&apos;t load this project</SheetTitle>
+            <SheetDescription className="mt-1">{loadError}</SheetDescription>
+            <EmptyState
+              icon={Warning}
+              tone="error"
+              title="Projects didn't load"
+              description="Check that Home is reachable, then try again."
+              className="mt-6"
+              action={
+                onRetry ? (
+                  <Button
+                    variant="outline"
+                    className="h-8 gap-1.5 max-md:h-11"
+                    disabled={retrying}
+                    onClick={onRetry}
+                  >
+                    {retrying ? <Spinner /> : null}
+                    Try again
+                  </Button>
+                ) : undefined
+              }
+            />
+          </div>
         ) : (
           <div className="flex flex-1 flex-col p-5 pr-12">
             <SheetTitle className="text-base">Project not found</SheetTitle>
@@ -110,7 +155,7 @@ export function ProjectSheet({ group, loading, open, onClose, ...rest }: Project
               description="Close this panel and pick a project from the list."
               className="mt-6"
               action={
-                <Button variant="outline" className="h-8 max-md:h-11" onClick={onClose}>
+                <Button variant="outline" className="h-8 max-md:h-11" onClick={() => onClose()}>
                   Back to projects
                 </Button>
               }
@@ -134,8 +179,12 @@ function SheetBody({
   onShowLogs,
   onChanged,
   onClose,
+  onDirtyChange,
+  savingAuto = false,
   onSaveAuto,
-}: Omit<ProjectSheetProps, "group" | "loading" | "open"> & { group: ProjectGroup }) {
+}: Omit<ProjectSheetProps, "group" | "loading" | "loadError" | "retrying" | "onRetry" | "open"> & {
+  group: ProjectGroup;
+}) {
   const router = useRouter();
   const [pending, setPending] = useState<string | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -152,16 +201,22 @@ function SheetBody({
 
   const groupTag = (action: ContainerAction) => `${action}:group`;
 
-  async function run(action: ContainerAction, ids: string[], tag: string, subject: string) {
+  async function run(
+    action: ContainerAction,
+    containers: readonly ContainerSummary[],
+    tag: string,
+    subject: string,
+  ) {
     setPending(tag);
-    const ok = await runContainerAction(action, ids, subject);
+    const ok = await runContainerAction(action, containers, subject);
     setPending(null);
     if (ok) onChanged();
   }
 
   function onDeleted() {
     onChanged();
-    onClose();
+    // The project is gone: nothing left to save, so skip the unsaved-changes prompt.
+    onClose({ force: true });
     router.refresh();
   }
 
@@ -216,28 +271,32 @@ function SheetBody({
         <div className="mt-4 flex flex-wrap items-center gap-2">
           {CONTAINER_ACTIONS.map((action) => {
             const Icon = ACTION_ICON[action];
+            const reason = disabledReason(action, g.containers);
             return (
-              <Button
-                key={action}
-                variant="outline"
-                className="h-8 gap-1.5 px-3 active:scale-[0.97] max-md:h-11"
-                disabled={pending !== null || actionDisabled(action, g.containers)}
-                onClick={() =>
-                  void run(action, g.containers.map((c) => c.id), groupTag(action), g.name)
-                }
-              >
-                {pending === groupTag(action) ? <Spinner /> : <Icon size={14} aria-hidden />}
-                {ACTION_LABEL[action]}
-              </Button>
+              <ActionTooltip key={action} reason={pending !== null ? null : reason}>
+                {(describedBy) => (
+                  <Button
+                    variant="outline"
+                    className="h-8 gap-1.5 px-3 active:scale-[0.97] max-md:h-11"
+                    aria-describedby={describedBy}
+                    disabled={pending !== null || reason !== null}
+                    onClick={() => void run(action, g.containers, groupTag(action), g.name)}
+                  >
+                    {pending === groupTag(action) ? <Spinner /> : <Icon size={14} aria-hidden />}
+                    {ACTION_LABEL[action]}
+                  </Button>
+                )}
+              </ActionTooltip>
             );
           })}
           {g.kind === "auto" && onSaveAuto ? (
             <Button
               variant="secondary"
               className="h-8 gap-1.5 px-3 active:scale-[0.97] max-md:h-11"
+              disabled={savingAuto}
               onClick={onSaveAuto}
             >
-              <Plus size={14} aria-hidden />
+              {savingAuto ? <Spinner /> : <Plus size={14} aria-hidden />}
               Save as project
             </Button>
           ) : null}
@@ -306,7 +365,7 @@ function SheetBody({
           <ContainersTable
             containers={g.containers}
             pending={pending}
-            onAction={(action, c) => void run(action, [c.id], `${action}:${c.id}`, c.name)}
+            onAction={(action, c) => void run(action, [c], `${action}:${c.id}`, c.name)}
             onLogs={(c) => onShowLogs(c.id)}
             emptyHint={
               isFolder
@@ -323,9 +382,11 @@ function SheetBody({
                 .sort()
                 .join(",")}
               projectId={projectId}
+              projectName={g.name}
               assigned={new Set(g.containers.map((c) => c.name))}
               all={allContainers}
               onSaved={onChanged}
+              onDirtyChange={(d) => onDirtyChange("containers", d)}
             />
           ) : null}
         </TabsContent>
@@ -351,7 +412,10 @@ function SheetBody({
 
         <TabsContent value="environment" className="mt-0 min-h-0 flex-1 overflow-y-auto px-5 py-4">
           {hasEnv && projectId ? (
-            <EnvEditor projectId={projectId} />
+            <EnvEditor
+              projectId={projectId}
+              onDirtyChange={(d) => onDirtyChange("environment", d)}
+            />
           ) : (
             <EmptyState
               icon={Environment}
@@ -363,8 +427,12 @@ function SheetBody({
               }
               action={
                 g.kind === "auto" && onSaveAuto ? (
-                  <Button className="h-8 gap-1.5 max-md:h-11" onClick={onSaveAuto}>
-                    <Plus size={14} aria-hidden />
+                  <Button
+                    className="h-8 gap-1.5 max-md:h-11"
+                    disabled={savingAuto}
+                    onClick={onSaveAuto}
+                  >
+                    {savingAuto ? <Spinner /> : <Plus size={14} aria-hidden />}
                     Save as project
                   </Button>
                 ) : undefined
@@ -375,7 +443,12 @@ function SheetBody({
 
         {projectId ? (
           <TabsContent value="settings" className="mt-0 min-h-0 flex-1 overflow-y-auto px-5 py-4">
-            <ProjectSettings group={g} onSaved={onChanged} onDeleted={onDeleted} />
+            <ProjectSettings
+              group={g}
+              onSaved={onChanged}
+              onDeleted={onDeleted}
+              onDirtyChange={(d) => onDirtyChange("settings", d)}
+            />
           </TabsContent>
         ) : null}
       </Tabs>

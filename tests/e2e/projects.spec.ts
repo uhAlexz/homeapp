@@ -184,6 +184,45 @@ test.describe("projects", () => {
     }
   });
 
+  test("unsaved environment edits ask before the sheet closes", async ({ page }, testInfo) => {
+    await gotoProjects(page);
+    const sheet = await openMediaSheet(page);
+    await sheet.getByRole("tab", { name: "Environment" }).click();
+    const save = sheet.getByTestId("env-save");
+    await expect(save).toBeVisible({ timeout: 15_000 });
+    await expect(save).toBeDisabled();
+
+    const key = envKeyFor(testInfo.project.name);
+    const row = sheet.getByTestId(`env-row-${key}`);
+    const value = row.getByLabel(/^Variable \d+ value$/);
+    // Values are masked until revealed per row.
+    await expect(value).toHaveAttribute("type", "password");
+    await row.getByRole("button", { name: `Show value of ${key}` }).click();
+    await expect(value).toHaveAttribute("type", "text");
+
+    const edited = `unsaved-${Date.now()}`;
+    await typeInto(value, edited);
+    await expect(save).toBeEnabled();
+
+    // Closing with unsaved edits asks first; "Keep editing" leaves everything as it was.
+    await sheet.getByRole("button", { name: "Close", exact: true }).click();
+    const prompt = page.getByRole("alertdialog", { name: "Discard unsaved changes?" });
+    await expect(prompt).toBeVisible();
+    await saveScreenshot(page, testInfo, "project-sheet-discard-prompt");
+    await prompt.getByRole("button", { name: "Keep editing" }).click();
+    await expect(prompt).toBeHidden();
+    await expect(sheet).toBeVisible();
+    await expect(value).toHaveValue(edited);
+    await expect(save).toBeEnabled();
+
+    // "Discard changes" closes the sheet without saving.
+    await sheet.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(prompt).toBeVisible();
+    await prompt.getByRole("button", { name: "Discard changes" }).click();
+    await expect(sheet).toBeHidden();
+    await expect(page).toHaveURL((url) => url.pathname === "/projects" && !url.searchParams.has("open"));
+  });
+
   test("group start/stop", async ({ page }, testInfo) => {
     await gotoProjects(page);
     const card = cardNamed(page, "Media");

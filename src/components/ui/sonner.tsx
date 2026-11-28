@@ -3,7 +3,11 @@
 import { Toaster as Sonner, type ToasterProps } from "sonner"
 import { CircleCheckIcon, InfoIcon, TriangleAlertIcon, OctagonXIcon, Loader2Icon } from "lucide-react"
 
-const Toaster = ({ ...props }: ToasterProps) => {
+/**
+ * Default toasts last 4s. Error toasts that carry a failure reason pass `duration: 10_000`
+ * at the call site; every toast gets a close button so long ones can be dismissed.
+ */
+const Toaster = ({ toastOptions, ...props }: ToasterProps) => {
   const theme = "dark" as const
 
   return (
@@ -35,12 +39,16 @@ const Toaster = ({ ...props }: ToasterProps) => {
           "--border-radius": "var(--radius)",
         } as React.CSSProperties
       }
+      closeButton
+      {...props}
       toastOptions={{
+        duration: 4000,
+        ...toastOptions,
         classNames: {
           toast: "cn-toast",
+          ...toastOptions?.classNames,
         },
       }}
-      {...props}
     />
   )
 }
