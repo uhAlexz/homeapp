@@ -87,6 +87,8 @@ export function MinecraftModsTab() {
 
   // Files already in the add-on dir (via the Files API, when present).
   const modDir = server.type === "paper" || server.type === "purpur" ? "plugins" : "mods";
+  // Adopted servers reach their data dir through the stack's volume mount.
+  const filesDir = `${server.filesRoot ?? "data"}/${modDir}`;
   const [files, setFiles] = useState<InstalledFile[] | null>(null);
   const [filesApi, setFilesApi] = useState(true);
   const [removing, setRemoving] = useState<string | null>(null);
@@ -96,7 +98,7 @@ export function MinecraftModsTab() {
   const listFiles = useCallback(async () => {
     if (!canMod) return;
     const out = await apiFetch<{ entries: InstalledFile[] }>(
-      `/api/files/list?stack=${encodeURIComponent(server.id)}&path=${encodeURIComponent(`data/${modDir}`)}`,
+      `/api/files/list?stack=${encodeURIComponent(server.id)}&path=${encodeURIComponent(filesDir)}`,
     );
     if (!out.ok) {
       // 404 + code "not_found" = the mods dir doesn't exist yet (empty list);
@@ -108,7 +110,7 @@ export function MinecraftModsTab() {
       return;
     }
     setFiles(out.data.entries.filter((e) => e.type === "file"));
-  }, [server.id, modDir, canMod]);
+  }, [server.id, filesDir, canMod]);
 
   useEffect(() => {
     void Promise.resolve().then(listFiles);
@@ -160,7 +162,7 @@ export function MinecraftModsTab() {
     setRemoving(name);
     const out = await apiFetch(`/api/files`, {
       method: "DELETE",
-      json: { stack: server.id, path: `data/${modDir}/${name}` },
+      json: { stack: server.id, path: `${filesDir}/${name}` },
     });
     setRemoving(null);
     if (!out.ok) {
@@ -195,7 +197,7 @@ export function MinecraftModsTab() {
         <CardHeader className="border-b">
           <CardTitle>Modrinth</CardTitle>
           <CardDescription>
-            {typeLabel(server.type)} {server.version} installs {kindLabel} into data/{modDir}/ — restart the server to load them.
+            {typeLabel(server.type)} {server.version} installs {kindLabel} into {filesDir}/ — restart the server to load them.
           </CardDescription>
           <CardAction className="flex items-center gap-2">
             <Button variant="outline" className="h-8 gap-1.5 max-md:h-11" onClick={() => setPackOpen(true)} data-testid="mc-import-pack">
@@ -289,7 +291,7 @@ export function MinecraftModsTab() {
               Installed {kindLabel}
             </CardTitle>
             <CardDescription>
-              Files in data/{modDir}/ — deletions apply on the next restart.
+              Files in {filesDir}/ — deletions apply on the next restart.
             </CardDescription>
           </CardHeader>
           <CardContent className="pt-4">
