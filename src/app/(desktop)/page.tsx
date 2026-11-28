@@ -3,6 +3,8 @@ import { getInstanceSettings } from "@/lib/db/settings";
 import { Logo } from "@/components/logo";
 import { HomeDesktop } from "@/components/home/home-desktop";
 import { HomeGreeting } from "@/components/home/greeting";
+import { GettingStarted } from "@/components/tour/getting-started";
+import { getGettingStartedStatus } from "@/components/tour/getting-started-data";
 
 export const dynamic = "force-dynamic";
 
@@ -18,6 +20,7 @@ function currentHour(): number {
 export default async function HomePage() {
   const user = await requireUser();
   const settings = await getInstanceSettings();
+  const gettingStarted = await getGettingStartedStatus();
 
   return (
     <main
@@ -31,7 +34,7 @@ export default async function HomePage() {
           "calc(var(--dock-height, 72px) + max(var(--dock-offset, 0.75rem), env(safe-area-inset-bottom)) + 1.5rem)",
       }}
     >
-      <header className="flex flex-col items-center text-center">
+      <header data-tour="greeting" className="flex flex-col items-center text-center">
         <Logo
           logoType={settings.logoType}
           logoPreset={settings.logoPreset}
@@ -48,6 +51,9 @@ export default async function HomePage() {
           </p>
         ) : null}
       </header>
+
+      {/* First-run checklist + spotlight tour; hidden once dismissed or everything is done. */}
+      <GettingStarted status={gettingStarted} />
 
       <HomeDesktop />
     </main>

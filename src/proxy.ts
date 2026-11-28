@@ -12,9 +12,12 @@ export function proxy(request: NextRequest) {
   const isAppRoute =
     pathname === "/" ||
     pathname.startsWith("/projects") ||
+    pathname.startsWith("/templates") ||
     pathname.startsWith("/debloat") ||
     pathname.startsWith("/settings") ||
-    pathname.startsWith("/modules");
+    pathname.startsWith("/modules") ||
+    // The wizard moves here right after creating the admin (signed in), so it is an app route.
+    pathname === "/onboarding/continue";
 
   if (isAppRoute && !hasSession) {
     const login = new URL("/login", request.url);
@@ -24,7 +27,7 @@ export function proxy(request: NextRequest) {
     return NextResponse.redirect(login);
   }
 
-  // Signed-in users have no business on onboarding/login.
+  // Signed-in users have no business on onboarding/login (/onboarding/continue is not matched here).
   const isAuthRoute = pathname === "/login" || pathname === "/onboarding";
   if (isAuthRoute && hasSession) {
     return NextResponse.redirect(new URL("/", request.url));
@@ -37,10 +40,12 @@ export const config = {
   matcher: [
     "/",
     "/projects/:path*",
+    "/templates/:path*",
     "/debloat/:path*",
     "/settings/:path*",
     "/modules/:path*",
     "/login",
     "/onboarding",
+    "/onboarding/continue",
   ],
 };
