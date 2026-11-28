@@ -82,10 +82,33 @@ export interface DiskUsage {
   buildCache: BuildCacheEntry[];
 }
 
+export type ContainerMountType = "volume" | "bind" | "tmpfs" | "other";
+
+/** One entry of `docker inspect` → Mounts (plus HostConfig.Tmpfs). */
+export interface ContainerMount {
+  type: ContainerMountType;
+  /** Named volume name (type "volume" only; anonymous volumes get their generated name). */
+  name?: string;
+  /** Host path for binds, the volume's mountpoint for volumes, "" for tmpfs. */
+  source: string;
+  /** Path inside the container. */
+  destination: string;
+  readOnly: boolean;
+  driver?: string;
+}
+
+export interface ContainerInspectInfo {
+  id: string;
+  name: string;
+  mounts: ContainerMount[];
+}
+
 export interface DockerClient {
   readonly mode: "docker" | "demo";
   ping(): Promise<boolean>;
   listContainers(): Promise<ContainerSummary[]>;
+  /** `docker inspect <id>` reduced to what the UI needs (mounts). Throws when the container is gone. */
+  inspectContainer(id: string): Promise<ContainerInspectInfo>;
   getStats(id: string): Promise<ContainerStats | null>;
   start(id: string): Promise<void>;
   stop(id: string): Promise<void>;

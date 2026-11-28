@@ -1,6 +1,8 @@
 import Docker from "dockerode";
 import type {
   ContainerHealth,
+  ContainerInspectInfo,
+  ContainerMount,
   ContainerPort,
   ContainerState,
   ContainerStats,
@@ -100,6 +102,42 @@ function toPorts(raw: any): ContainerPort[] {
   return out;
 }
 
+/** Map `docker inspect` JSON to ContainerInspectInfo (Mounts + HostConfig.Tmpfs). */
+export function toInspectInfo(info: any): ContainerInspectInfo {
+  const mounts: ContainerMount[] = [];
+  for (const m of Array.isArray(info?.Mounts) ? info.Mounts : []) {
+    if (typeof m?.Destination !== "string") continue;
+    const type: ContainerMount["type"] =
+      m.Type === "volume" || m.Type === "bind" || m.Type === "tmpfs" ? m.Type : "other";
+    mounts.push({
+      type,
+      ...(type === "volume" && typeof m.Name === "string" && m.Name ? { name: m.Name } : {}),
+      source: typeof m.Source === "string" ? m.Source : "",
+      destination: m.Destination,
+      readOnly: m.RW === false,
+      ...(typeof m.Driver === "string" && m.Driver ? { driver: m.Driver } : {}),
+    });
+  }
+  // `tmpfs:` in compose / `--tmpfs` lands in HostConfig.Tmpfs, not Mounts.
+  const tmpfs = info?.HostConfig?.Tmpfs;
+  if (tmpfs && typeof tmpfs === "object") {
+    for (const [destination, opts] of Object.entries(tmpfs as Record<string, string>)) {
+      if (mounts.some((m) => m.destination === destination)) continue;
+      mounts.push({
+        type: "tmpfs",
+        source: "",
+        destination,
+        readOnly: String(opts ?? "").split(",").includes("ro"),
+      });
+    }
+  }
+  return {
+    id: String(info?.Id ?? ""),
+    name: String(info?.Name ?? info?.Id ?? "").replace(/^\//, ""),
+    mounts,
+  };
+}
+
 export function computeStats(s: any): ContainerStats | null {
   const mem = s?.memory_stats;
   if (!mem || typeof mem.usage !== "number") return null;
@@ -142,6 +180,11 @@ export class RealDockerClient implements DockerClient {
   async listContainers(): Promise<ContainerSummary[]> {
     const list = await this.docker.listContainers({ all: true, size: false });
     return list.map(toSummary);
+  }
+
+  async inspectContainer(id: string): Promise<ContainerInspectInfo> {
+    const info: any = await this.docker.getContainer(id).inspect();
+    return toInspectInfo(info);
   }
 
   async getStats(id: string): Promise<ContainerStats | null> {

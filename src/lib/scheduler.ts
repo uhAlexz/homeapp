@@ -85,9 +85,13 @@ async function targetStackIds(db: Db, s: Schedule): Promise<string[]> {
 }
 
 /** Execute one schedule now. Resolves when the run row is final. */
-export async function runSchedule(s: Schedule, deps: SchedulerDeps = {}): Promise<{ runId: string; status: "success" | "failed" }> {
+export async function runSchedule(
+  s: Schedule,
+  deps: SchedulerDeps = {},
+  opts: { runId?: string } = {},
+): Promise<{ runId: string; status: "success" | "failed" }> {
   const db = deps.db ?? getDb();
-  const runId = randomUUID();
+  const runId = opts.runId ?? randomUUID();
   const startedAt = deps.now?.() ?? new Date();
   await db.insert(scheduleRuns).values({ id: runId, scheduleId: s.id, status: "running", startedAt });
 
@@ -147,6 +151,43 @@ export async function runDueSchedules(deps: SchedulerDeps = {}): Promise<{ runId
     runs.push(runSchedule(s, { ...deps, db }).finally(() => running.delete(s.id)));
   }
   return Promise.all(runs);
+}
+
+/** True while a run of this schedule is in flight (tick or "Run now"). */
+export function isScheduleRunning(id: string): boolean {
+  return runningSet().has(id);
+}
+
+/**
+ * "Run now": same dispatch as the tick (runSchedule) and the same overlap
+ * guard. Returns immediately with the run id; `done` settles when the run row
+ * is final. Returns null when a run of this schedule is already in flight.
+ * Does not touch next_run_at.
+ */
+export function startScheduleRun(
+  s: Schedule,
+  deps: SchedulerDeps = {},
+): { runId: string; done: Promise<{ runId: string; status: "success" | "failed" }> } | null {
+  const running = runningSet();
+  if (running.has(s.id)) return null;
+  running.add(s.id);
+  const runId = randomUUID();
+  const done = runSchedule(s, deps, { runId }).finally(() => running.delete(s.id));
+  // Callers may not await `done`; never leave an unhandled rejection behind.
+  done.catch((err) => console.error("schedule run failed", err));
+  return { runId, done };
+}
+
+/**
+ * Call after schedules are created, edited, toggled or deleted: disabled rows
+ * lose next_run_at, enabled rows without one get it filled. Services set
+ * next_run_at themselves on save; this keeps the table consistent for the tick
+ * loop, which reads next_run_at on every tick (so changes apply within TICK_MS).
+ */
+export async function rescheduleAll(deps: SchedulerDeps = {}): Promise<void> {
+  const db = deps.db ?? getDb();
+  await db.update(schedules).set({ nextRunAt: null }).where(eq(schedules.enabled, false));
+  await refreshNextRuns({ ...deps, db });
 }
 
 export function isSchedulerRunning(): boolean {

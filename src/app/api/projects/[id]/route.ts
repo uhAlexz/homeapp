@@ -1,8 +1,8 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { assertSameOrigin, isAuthError, requireApiUser } from "@/lib/auth/guards";
-import { guard, handleError, NO_STORE } from "@/lib/api/http";
+import { errorJson, guard, handleError, NO_STORE } from "@/lib/api/http";
 import { ensureDemoSeed } from "@/lib/demo/seed";
-import { loadProjectDetail } from "@/lib/stacks/service";
+import { deleteStack, deleteStackSchema, listStacks, loadProjectDetail, resolveProject } from "@/lib/stacks/service";
 import {
   deleteProject,
   ServiceError,
@@ -63,6 +63,14 @@ export async function PATCH(req: NextRequest, ctx: Ctx) {
   }
 }
 
+/**
+ * Remove the project from Home. Options via JSON body or query
+ * ({ down?: boolean, removeVolumes?: boolean } / ?down=1&removeVolumes=1):
+ * every stack is deleted first (deleteStack: optional `compose down [--volumes]`,
+ * managed files removed, local compose files never touched), then the project row.
+ * Without options containers keep running and show up as detected groups.
+ * 200 { ok: true, stacks: number }.
+ */
 export async function DELETE(req: NextRequest, ctx: Ctx) {
   const forbidden = assertSameOrigin(req);
   if (forbidden) return forbidden;
@@ -71,14 +79,40 @@ export async function DELETE(req: NextRequest, ctx: Ctx) {
   if (isAuthError(auth)) return auth;
   const { id } = await ctx.params;
 
-  try {
-    await deleteProject(id, { userId: auth.id });
-    return NextResponse.json({ ok: true });
-  } catch (err) {
-    if (err instanceof ServiceError) {
-      return NextResponse.json({ error: err.message }, { status: err.status });
+  const q = req.nextUrl.searchParams;
+  const flag = (v: string | null) => v === "1" || v === "true";
+  let opts = { down: flag(q.get("down")), removeVolumes: flag(q.get("removeVolumes")) };
+  const text = await req.text().catch(() => "");
+  if (text.trim()) {
+    try {
+      const parsed = deleteStackSchema.safeParse(JSON.parse(text));
+      if (parsed.success) {
+        opts = { down: !!parsed.data.down || opts.down, removeVolumes: !!parsed.data.removeVolumes || opts.removeVolumes };
+      }
+    } catch {
+      /* ignore malformed body; query flags still apply */
     }
-    console.error("project delete failed", err);
-    return NextResponse.json({ error: "Could not delete the project" }, { status: 500 });
+  }
+
+  try {
+    const project = await resolveProject(id);
+    const projectStacks = await listStacks(project.id);
+    for (const stack of projectStacks) {
+      try {
+        await deleteStack(stack.id, opts, { userId: auth.id });
+      } catch (err) {
+        if (err instanceof ServiceError) {
+          return errorJson(err.status, `Could not delete the stack ${stack.name}: ${err.message}`, {
+            code: err.code,
+            hint: err.hint ?? "Fix the problem and delete the project again. Stacks deleted so far stay deleted.",
+          });
+        }
+        throw err;
+      }
+    }
+    await deleteProject(project.id, { userId: auth.id });
+    return NextResponse.json({ ok: true, stacks: projectStacks.length });
+  } catch (err) {
+    return handleError(err, "Could not delete the project");
   }
 }

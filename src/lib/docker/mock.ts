@@ -1,8 +1,12 @@
 import { createHash } from "node:crypto";
+import { promises as fs } from "node:fs";
 import path from "node:path";
+import { parseCompose } from "@/lib/compose/parse";
 import type {
   BuildCacheEntry,
   ContainerHealth,
+  ContainerInspectInfo,
+  ContainerMount,
   ContainerPort,
   ContainerState,
   ContainerStats,
@@ -164,6 +168,36 @@ const VOLUME_SEEDS: [string, number, Record<string, string>?][] = [
   ["plex_config", 402 * MB, { "com.docker.compose.project": "plex" }],
   ["3f6c1a9e0b2d4c7f8e5a6b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e", -1, { "com.docker.volume.anonymous": "" }],
 ];
+
+/**
+ * Mount targets for seeded volumes, used by `inspectContainer` when the demo
+ * compose file can't be read (fresh data dir in tests, non-compose containers).
+ */
+const SEED_VOLUME_TARGETS: Record<string, string> = {
+  media_jellyfin_config: "/config",
+  media_sonarr_config: "/config",
+  media_radarr_config: "/config",
+  media_prowlarr_config: "/config",
+  immich_upload: "/data",
+  "immich_model-cache": "/cache",
+  immich_pgdata: "/var/lib/postgresql/data",
+  "home-assistant_config": "/config",
+  "home-assistant_mosquitto_data": "/mosquitto/data",
+  monitoring_grafana_data: "/var/lib/grafana",
+  monitoring_prometheus_data: "/prometheus",
+  "old-nextcloud_html": "/var/www/html",
+  "old-nextcloud_db": "/var/lib/mysql",
+  "uptime-kuma": "/app/data",
+  portainer_data: "/data",
+};
+
+/** Bind mounts of seeded containers (fallback when no compose file describes them). */
+const SEED_BINDS: Record<string, { source: string; target: string; readOnly?: boolean }[]> = {
+  jellyfin: [{ source: "/media", target: "/media", readOnly: true }],
+  homeassistant: [{ source: "/etc/localtime", target: "/etc/localtime", readOnly: true }],
+  portainer: [{ source: "/var/run/docker.sock", target: "/var/run/docker.sock" }],
+  "node-exporter": [{ source: "/", target: "/host", readOnly: true }],
+};
 
 const BUILD_CACHE_SEEDS: BuildCacheEntry[] = [
   { id: "k4yh2m8q1x0w9v7c3b5n6z1a2", type: "regular", description: "mount / from exec /bin/sh -c npm ci", size: 684 * MB, inUse: false, shared: false, lastUsedAt: "2024-09-02T18:11:40Z" },
@@ -543,6 +577,65 @@ export class MockDockerClient implements DockerClient {
   async listContainers(): Promise<ContainerSummary[]> {
     const now = Date.now();
     return [...this.containers.values()].map((c) => this.summarize(c, now, false));
+  }
+
+  async inspectContainer(id: string): Promise<ContainerInspectInfo> {
+    const c = this.get(id);
+    return { id: c.id, name: c.name, mounts: await this.mountsFor(c) };
+  }
+
+  private volumeMountpoint(name: string): string {
+    return `/var/lib/docker/volumes/${name}/_data`;
+  }
+
+  /**
+   * Mounts come from the container's compose file when it can be read (exactly
+   * what `docker compose up` would have created), plus any volume the mock
+   * container references that the file doesn't mention; otherwise from seeds.
+   */
+  private async mountsFor(c: MockContainer): Promise<ContainerMount[]> {
+    const out = (c.project ? await this.composeMounts(c) : null) ?? [];
+    if (out.length === 0) {
+      for (const b of SEED_BINDS[c.name] ?? []) {
+        out.push({ type: "bind", source: b.source, destination: b.target, readOnly: b.readOnly === true });
+      }
+    }
+    for (const v of c.volumes) {
+      if (out.some((m) => m.type === "volume" && m.name === v)) continue;
+      const target = SEED_VOLUME_TARGETS[v] ?? (/config$/.test(v) ? "/config" : "/data");
+      out.push({ type: "volume", name: v, source: this.volumeMountpoint(v), destination: target, readOnly: false, driver: "local" });
+    }
+    return out;
+  }
+
+  private async composeMounts(c: MockContainer): Promise<ContainerMount[] | null> {
+    const project = c.project!;
+    const file = (c.configFiles ?? this.composePath(project)).split(",")[0];
+    const text = await fs.readFile(file, "utf8").catch(() => null);
+    if (text === null) return null;
+    const parsed = parseCompose(text);
+    if (!parsed.ok) return null;
+    const svc = parsed.model.services.find(
+      (s) => s.name === c.service || s.containerName === c.name || `${project}-${s.name}-1` === c.name,
+    );
+    if (!svc) return null;
+    const dir = path.dirname(file);
+    return svc.volumes.map((v): ContainerMount => {
+      if (v.type === "tmpfs") return { type: "tmpfs", source: "", destination: v.target, readOnly: v.readOnly };
+      if (v.type === "bind") {
+        const src = v.source ?? "";
+        const abs = src.startsWith(".") ? path.posix.join(dir.replace(/\\/g, "/"), src) : src;
+        return { type: "bind", source: abs, destination: v.target, readOnly: v.readOnly };
+      }
+      // Seeded volumes predate the demo compose files and aren't always project-prefixed.
+      const candidates = v.source ? [`${project}_${v.source}`, v.source] : [];
+      const name =
+        candidates.find((n) => c.volumes.includes(n)) ??
+        candidates.find((n) => this.volumes.has(n)) ??
+        candidates[0] ??
+        createHash("sha256").update(`${c.id}:${v.target}`).digest("hex");
+      return { type: "volume", name, source: this.volumeMountpoint(name), destination: v.target, readOnly: v.readOnly, driver: "local" };
+    });
   }
 
   async getStats(id: string): Promise<ContainerStats | null> {
